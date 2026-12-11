@@ -1,0 +1,70 @@
+export type Category = "commute" | "park";
+export type VerdictStatus = "pass" | "fail" | "unknown" | "not_required";
+export type HomeStatus =
+  | "meets_requirements"
+  | "not_met"
+  | "needs_review"
+  | "comparison_only";
+export type OverallStatus =
+  | "only_a_meets"
+  | "only_b_meets"
+  | "both_meet"
+  | "both_not_met"
+  | "needs_review"
+  | "comparison_only";
+
+export interface LocationRef {
+  id: string;
+  label: string;
+  cityCode: string | null;
+  lng: number | null;
+  lat: number | null;
+  entranceSource: "synthetic" | "user" | "amap";
+  entranceConfirmed: boolean;
+}
+
+export interface Evidence {
+  id: string;
+  homeId: string;
+  category: Category;
+  origin: LocationRef;
+  destination: LocationRef;
+  mode: "transit" | "walking";
+  durationSec: number | null;
+  distanceM: number | null;
+  walkingM: number | null;
+  transfers: number | null;
+  routeSteps: string[];
+  checkedAt: string | null;
+  source: "demo";
+  errorCode: string | null;
+}
+
+export interface Requirement {
+  id: string;
+  category: Category;
+  metric: "durationSec";
+  maxValue: number;
+  required: boolean;
+}
+
+export interface Verdict {
+  homeId: string;
+  requirementId: string;
+  status: VerdictStatus;
+  reasonCode: string;
+  evidenceIds: string[];
+}
+
+export interface HomeResult {
+  homeId: string;
+  label: string;
+  status: HomeStatus;
+}
+
+export interface ComparisonResponse {
+  evidence: Evidence[];
+  verdicts: Verdict[];
+  homes: HomeResult[];
+  overallStatus: OverallStatus;
+}
