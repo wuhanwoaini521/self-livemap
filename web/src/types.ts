@@ -10,6 +10,9 @@ export type OverallStatus =
   | "only_b_meets"
   | "both_meet"
   | "both_not_met"
+  | "some_meet"
+  | "all_meet"
+  | "none_meet"
   | "needs_review"
   | "comparison_only";
 
@@ -35,8 +38,9 @@ export interface Evidence {
   walkingM: number | null;
   transfers: number | null;
   routeSteps: string[];
+  routeGeometry: [number, number][] | null;
   checkedAt: string | null;
-  source: "demo";
+  source: "demo" | "amap";
   errorCode: string | null;
 }
 

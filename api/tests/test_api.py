@@ -99,3 +99,25 @@ def test_evaluate_rejects_evidence_for_unselected_home() -> None:
     response = client.post("/api/v1/evaluate", json=body)
 
     assert response.status_code == 422
+
+
+def test_evaluate_accepts_three_selected_candidates() -> None:
+    initial = client.post("/api/v1/compare", json=request_body()).json()
+    extra_evidence = []
+    for item in initial["evidence"]:
+        extra_evidence.append({
+            **item,
+            "id": item["id"].replace("home-a", "home-c"),
+            "homeId": "home-c",
+            "origin": {**item["origin"], "id": "home-c-entrance", "label": "新增候选小区"},
+        })
+    body = request_body()
+    body["homeIds"].append("home-c")
+    body["evidence"] = initial["evidence"] + extra_evidence
+
+    response = client.post("/api/v1/evaluate", json=body)
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [home["label"] for home in payload["homes"]] == ["云岚里（虚构）", "松石巷（虚构）", "新增候选小区"]
+    assert payload["overallStatus"] == "some_meet"

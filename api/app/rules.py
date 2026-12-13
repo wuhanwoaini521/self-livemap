@@ -24,13 +24,23 @@ def evaluate_comparison(
     home_results = [
         HomeResult(
             home_id=home_id,
-            label=HOME_LABELS.get(home_id, "演示候选"),
+            label=HOME_LABELS.get(
+                home_id,
+                next(
+                    (
+                        item.origin.label
+                        for item in evidence
+                        if item.home_id == home_id
+                    ),
+                    f"候选 {index + 1}",
+                ),
+            ),
             status=summarize_home(
                 [verdict for verdict in verdicts if verdict.home_id == home_id],
                 has_required=any(requirement.required for requirement in requirements),
             ),
         )
-        for home_id in home_ids
+        for index, home_id in enumerate(home_ids)
     ]
 
     return ComparisonResponse(
@@ -118,12 +128,23 @@ def summarize_home(verdicts: list[Verdict], has_required: bool) -> HomeStatus:
 def summarize_comparison(homes: list[HomeResult]) -> OverallStatus:
     if all(home.status == HomeStatus.COMPARISON_ONLY for home in homes):
         return OverallStatus.COMPARISON_ONLY
+    if any(home.status == HomeStatus.NEEDS_REVIEW for home in homes):
+        return OverallStatus.NEEDS_REVIEW
+
+    if len(homes) > 2:
+        met_count = sum(
+            home.status == HomeStatus.MEETS_REQUIREMENTS for home in homes
+        )
+        if met_count == len(homes):
+            return OverallStatus.ALL_MEET
+        if met_count == 0:
+            return OverallStatus.NONE_MEET
+        return OverallStatus.SOME_MEET
+
     if all(home.status == HomeStatus.NOT_MET for home in homes):
         return OverallStatus.BOTH_NOT_MET
     if all(home.status == HomeStatus.MEETS_REQUIREMENTS for home in homes):
         return OverallStatus.BOTH_MEET
-    if any(home.status == HomeStatus.NEEDS_REVIEW for home in homes):
-        return OverallStatus.NEEDS_REVIEW
 
     statuses = {home.home_id: home.status for home in homes}
     if len(homes) == 2 and statuses.get("home-a") == HomeStatus.MEETS_REQUIREMENTS:

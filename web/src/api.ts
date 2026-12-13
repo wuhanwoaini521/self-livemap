@@ -4,8 +4,19 @@ import type {
   Requirement,
 } from "./types";
 
-const HOME_IDS = ["home-a", "home-b"];
-let initialComparisonRequest: Promise<ComparisonResponse> | null = null;
+export interface AMapJsApiConfig {
+  enabled: boolean;
+  key: string | null;
+  servicePath: string | null;
+}
+
+export async function fetchAMapJsApiConfig(signal?: AbortSignal): Promise<AMapJsApiConfig> {
+  const response = await fetch("/api/v1/map-config", { signal });
+  if (!response.ok) {
+    throw new Error(`读取地图配置失败（${response.status}）`);
+  }
+  return (await response.json()) as AMapJsApiConfig;
+}
 
 async function postJson<T>(
   path: string,
@@ -27,29 +38,15 @@ async function postJson<T>(
   return (await response.json()) as T;
 }
 
-export function fetchInitialComparison(
-  requirements: Requirement[],
-): Promise<ComparisonResponse> {
-  if (!initialComparisonRequest) {
-    initialComparisonRequest = postJson<ComparisonResponse>(
-      "/api/v1/compare",
-      { homeIds: HOME_IDS, requirements },
-    ).catch((error: unknown) => {
-      initialComparisonRequest = null;
-      throw error;
-    });
-  }
-  return initialComparisonRequest;
-}
-
 export function reevaluateComparison(
+  homeIds: string[],
   evidence: Evidence[],
   requirements: Requirement[],
   signal?: AbortSignal,
 ): Promise<ComparisonResponse> {
   return postJson(
     "/api/v1/evaluate",
-    { homeIds: HOME_IDS, requirements, evidence },
+    { homeIds, requirements, evidence },
     signal,
   );
 }

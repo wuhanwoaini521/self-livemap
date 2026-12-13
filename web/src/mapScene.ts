@@ -1,6 +1,13 @@
 import type { Category, ComparisonResponse, Evidence, LocationRef, Requirement } from "./types";
 
-export type HomeFilter = "all" | "home-a" | "home-b";
+export type HomeFilter = "all" | string;
+
+export const CANDIDATE_COLORS = ["#285B68", "#C16C49", "#657D82", "#89775D", "#6B789A"];
+
+export function candidateLabel(index: number): string {
+  return String.fromCharCode(65 + index);
+}
+
 export interface MapSelection {
   category: Category;
   home: HomeFilter;
@@ -23,21 +30,52 @@ export interface MapRoute {
   evidence: Evidence;
 }
 
+export interface MapSceneMarker {
+  location: LocationRef;
+  kind: "home" | "destination";
+  homeId: string | null;
+  candidateIndex: number | null;
+}
+
+export interface MapScene {
+  markers: MapSceneMarker[];
+  routes: MapRoute[];
+  routeOptions: MapRoute[];
+  ranges: { center: LocationRef; radiusM: number; kind: "distance-circle" }[];
+  requirement: Requirement;
+  selectedRoute: MapRoute | null;
+}
+
 // Map renderers consume this scene; absent coordinates/geometry remain null.
 // A route must use provider geometry, never a straight line between endpoints.
-export function buildMapScene(comparison: ComparisonResponse | null, selection: MapSelection, requirements: Requirement[]) {
+export function buildMapScene(
+  comparison: ComparisonResponse | null,
+  selection: MapSelection,
+  requirements: Requirement[],
+  selectedHomes: LocationRef[] = [],
+  workplace: LocationRef | null = null,
+): MapScene {
   const evidence = (comparison?.evidence ?? []).filter(item =>
     item.category === selection.category && (selection.home === "all" || item.homeId === selection.home));
-  const markers = new Map<string, { location: LocationRef; kind: "home" | "destination" }>();
+  const markers = new Map<string, MapSceneMarker>();
+  if (!comparison) {
+    selectedHomes.forEach((location, index) => {
+      markers.set(location.id, { location, kind: "home", homeId: location.id, candidateIndex: index });
+    });
+    if (workplace) markers.set(workplace.id, { location: workplace, kind: "destination", homeId: null, candidateIndex: null });
+  }
   const routes: MapRoute[] = evidence.map(item => {
-    markers.set(item.origin.id, { location: item.origin, kind: "home" });
-    markers.set(item.destination.id, { location: item.destination, kind: "destination" });
-    const isA = item.homeId === "home-a";
+    const candidateIndex = Math.max(0, comparison?.homes.findIndex(home => home.homeId === item.homeId) ?? 0);
+    markers.set(item.origin.id, { location: item.origin, kind: "home", homeId: item.homeId, candidateIndex });
+    markers.set(item.destination.id, { location: item.destination, kind: "destination", homeId: null, candidateIndex: null });
     return {
-      id: item.id, homeId: item.homeId, label: `房源 ${isA ? "A" : "B"}`,
-      color: isA ? "#347b6b" : "#735ab3", lineStyle: isA ? "solid" : "dashed",
+      id: item.id, homeId: item.homeId, label: `房源 ${candidateLabel(candidateIndex)}`,
+      color: CANDIDATE_COLORS[candidateIndex % CANDIDATE_COLORS.length], lineStyle: candidateIndex % 2 === 0 ? "solid" : "dashed",
       selected: item.id === selection.selectedRouteId,
-      origin: item.origin, destination: item.destination, path: null, evidence: item,
+      origin: item.origin,
+      destination: item.destination,
+      path: item.source === "amap" ? item.routeGeometry : null,
+      evidence: item,
     };
   });
   return {

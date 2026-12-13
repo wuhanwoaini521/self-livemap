@@ -1,13 +1,54 @@
-# Design QA
+# Design QA — 住这儿房源通勤对比页
 
-- final result: blocked
-- Source target: user-provided mobile UI screenshot, used as a style reference.
-- Implementation: `web/src/App.tsx`, `web/src/styles.css`, and `web/public/dot-grid.png`.
-- Static check: `pnpm build` passed on 2026-12-10.
-- Blocker: the user chose to defer browser verification. The local implementation was not opened or captured, so desktop/mobile layout, route expansion, and visual fidelity have not been compared against the reference.
+final result: passed
 
-No visual findings are recorded because the rendered page was not inspected.
+## 证据
 
-## 地图工作区更新
+- Source visual truth: `C:\Users\admin\AppData\Local\Temp\codex-clipboard-44aa503c-ce11-4970-ae90-7408ea602f0f.png`
+- Source dimensions: 1448×1088 px.
+- Primary implementation capture: `web/artifacts/ui-1440x900.png`，1440×900 CSS px，deviceScaleFactor 1。
+- Primary comparison: `web/artifacts/design-qa-1440x900.png`，参考图裁至 1440×900 后置于上方，页面截图置于下方；两者未拉伸。
+- Compact comparison: `web/artifacts/design-qa-1280x800.png`，参考图按视口裁切并缩放至 1280×800，页面截图为原生 1280×800。
+- Additional screenshots: `web/artifacts/ui-1280x800.png`、`web/artifacts/ui-1920x1080.png`、`web/artifacts/ui-390x844.png`。
+- Compared state: 合成演示数据，默认通勤场景；A 满足当前条件，B 超出当前通勤上限。
+- Focused crops were not needed: 房源卡、滑块、状态、地图空态和结果栏都能在整页截图中辨读。
 
-新增条件侧栏、地图预留区域、场景/房源/图层选择、距离圈设置和路线步骤联动。浏览器验收继续遵循用户“先不做浏览器验收”的决定；没有截图或视觉通过结论。纯逻辑验证覆盖终点去重、A/B 与场景过滤、隐藏图层保留证据、无几何保持 null、空数据及失效选中路线。
+## Findings
+
+- 首轮发现 [P2]：1280×800 时结果栏和侧栏底部按钮落在首屏之外。已为较矮桌面视口缩短筛选区间距和地图预留区高度；复查截图显示结果栏进入首屏，恢复按钮保持可见。
+- 当前无待修复的 P0、P1 或 P2 问题。
+- [P3] 品牌文字后的标记沿用现有圆点；参考图使用小方形标记。若后续提供品牌资产，可再统一替换。
+
+## 必要视觉面检查
+
+- 字体与排版：沿用系统中文无衬线字体；标题、房源时间、正文和辅助说明层级清楚。辅助标签保持较小字号，主要操作与结果信息维持更高对比。
+- 间距与布局：桌面采用 260–300px 筛选栏和右侧主区；1280×800、1440×900、1920×1080 均无水平溢出。卡片使用四周一致的描边，没有单侧色条、偏向阴影或渐变。
+- 颜色与状态：使用暖白背景、深灰文字、深石油蓝 A 与柿橙 B；状态同时显示文字，颜色不承担唯一含义。
+- 图像与素材：没有把参考图中的地图截图用作功能地图，也没有伪造道路、坐标或距离圈。当前演示地点没有确认坐标和路线几何；配置高德凭据后只显示真实底图，仍不会伪造路线。参考图的地图视觉未复刻，这是按用户要求保留数据真实性的有意差异。
+- 文案与内容：房源时间和达标状态来自现有比较响应；页面说明不再写死参考图里的时间和差值。演示数据免责声明可见。
+
+## 交互与验证
+
+- `pnpm build` 通过。
+- `node --experimental-strip-types scripts/verify-map.mjs` 通过：路线几何为空时保持 `null`，隐藏图层不删除证据，终点去重与选择过滤正常。
+- `pnpm verify:browser` 通过，使用 Playwright 1.62；验证通勤/公园切换、条件开关、滑块重算、恢复默认条件、房源过滤、距离圈半径、路线显隐、路线步骤展开。
+- 浏览器截图覆盖 1280×800、1440×900、1920×1080；移动宽度 390px 与 320px 无水平溢出。
+- 浏览器控制台无错误；本机未配置高德 Key，页面保持明确的配置状态且没有对外请求。配置 Key 后验收脚本只允许高德域名请求。
+
+## 比较记录
+
+1. 首轮并排检查发现短桌面视口纵向密度偏高。
+2. 更新 `web/src/styles.css` 的短视口间距与地图区域高度。
+3. 在 1280×800 重新截图并与裁切后的参考图复比；结果栏与筛选控件均清楚可见，未发现新的 P0/P1/P2 问题。
+
+## 实施清单
+
+- 已完成紧凑导航与标题、生活半径筛选、动态房源对比卡、暖白地图演示区、结果说明栏。
+- 已完成 A/B 蓝橙标识、地图图层入口、路线证据入口与响应式布局。
+- 未新增第三方依赖；保留现有业务计算与筛选规则。
+
+## 高德 JS API 接入进度
+
+- 已接入高德 JS API 2.0 Loader、地图实例生命周期、比例尺/缩放控件，以及根据经确认坐标、路线几何绘制标记、路线和距离圈的渲染层。
+- 配置入口为 `api/.env`：`AMAP_JS_API_KEY` 与 `AMAP_SECURITY_JS_CODE`。安全密钥只在后端，由 `/_AMapService` 代理用于地图样式请求；浏览器仅获取域名受限的 JS API Key。
+- 本机当前没有配置这两个值，因此本次截图展示“高德地图待配置”状态。Web 服务路线规划尚未接入；当前演示时长和证据仍来自合成数据。

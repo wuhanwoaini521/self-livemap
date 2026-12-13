@@ -4,6 +4,7 @@ import os
 
 from fastapi import FastAPI, HTTPException, Request
 
+from app.amap import js_api_config, proxy_jsapi_log, proxy_jsapi_service, proxy_map_style
 from app.demo import build_demo_evidence
 from app.rules import evaluate_comparison
 from app.schemas import (
@@ -37,6 +38,27 @@ def health() -> dict[str, str | bool]:
     return {"status": "ok", "dataMode": data_mode, "demoOnly": data_mode == "demo"}
 
 
+@app.get("/api/v1/map-config")
+def map_config() -> dict[str, bool | str | None]:
+    return js_api_config()
+
+
+@app.get("/_AMapService/v4/map/styles")
+@app.get("/_AMapService/v4/map/styles/{style_path:path}")
+async def amap_style_proxy(request: Request, style_path: str = ""):
+    return await proxy_map_style(request, style_path)
+
+
+@app.get("/_AMapService/v3/log/init")
+async def amap_jsapi_log_proxy(request: Request):
+    return await proxy_jsapi_log(request)
+
+
+@app.get("/_AMapService/{service_path:path}")
+async def amap_jsapi_service_proxy(request: Request, service_path: str):
+    return await proxy_jsapi_service(request, service_path)
+
+
 @app.post("/api/v1/compare", response_model=ComparisonResponse)
 def compare(request: CompareRequest) -> ComparisonResponse:
     require_demo_mode()
@@ -49,7 +71,6 @@ def compare(request: CompareRequest) -> ComparisonResponse:
 
 @app.post("/api/v1/evaluate", response_model=ComparisonResponse)
 def evaluate(request: EvaluateRequest) -> ComparisonResponse:
-    require_demo_mode()
     if any(item.home_id not in request.home_ids for item in request.evidence):
         raise HTTPException(status_code=422, detail="Evidence contains an unselected home")
     return evaluate_comparison(

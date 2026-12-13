@@ -1,69 +1,138 @@
 import assert from "node:assert/strict";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright";
 
 const baseUrl = process.env.BASE_URL ?? "http://127.0.0.1:5173";
+const artifactsDir = join(process.cwd(), "artifacts");
+mkdirSync(artifactsDir, { recursive: true });
 const browser = await chromium.launch({ headless: true });
-const page = await browser.newPage({ viewport: { width: 1440, height: 1000 } });
-const apiRequests = { compare: 0, evaluate: 0 };
+const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+const apiRequests = { evaluate: 0 };
 const externalRequests = [];
+const browserErrors = [];
 
-page.on("request", (request) => {
+page.on("request", request => {
   const url = new URL(request.url());
   if (url.origin !== new URL(baseUrl).origin) externalRequests.push(url.href);
-  const path = url.pathname;
-  if (path.endsWith("/api/v1/compare")) apiRequests.compare += 1;
-  if (path.endsWith("/api/v1/evaluate")) apiRequests.evaluate += 1;
+  if (url.pathname.endsWith("/api/v1/evaluate")) apiRequests.evaluate += 1;
 });
+page.on("console", message => {
+  if (message.type() === "error") browserErrors.push(message.text());
+});
+page.on("pageerror", error => browserErrors.push(error.message));
+
+async function selectAreaOption(selector, preferredText) {
+  const options = page.locator(`${selector} option`);
+  await page.waitForFunction(selectorText => {
+    const select = document.querySelector(selectorText);
+    return select instanceof HTMLSelectElement && select.options.length > 1;
+  }, selector, { timeout: 20000 });
+  const values = await options.evaluateAll(items => items.map(item => ({
+    value: item.value,
+    label: item.textContent?.trim() ?? "",
+  })).filter(item => item.value));
+  const chosen = values.find(item => item.label.includes(preferredText)) ?? values[0];
+  assert.ok(chosen, `expected an option for ${selector}`);
+  await page.locator(selector).selectOption(chosen.value);
+}
+
+async function searchAndSelect(inputLabel, buttonLabel, keyword, resultIncludes) {
+  await page.getByLabel(inputLabel).fill(keyword);
+  await page.getByRole("button", { name: buttonLabel }).click();
+  const results = page.locator(".place-results button");
+  await results.first().waitFor({ timeout: 20000 });
+  const count = await results.count();
+  let selected = results.first();
+  for (let index = 0; index < count; index += 1) {
+    const candidate = results.nth(index);
+    if ((await candidate.innerText()).includes(resultIncludes)) {
+      selected = candidate;
+      break;
+    }
+  }
+  await selected.click();
+}
 
 try {
-  await page.goto(baseUrl, { waitUntil: "networkidle" });
-  await page.getByRole("heading", { name: "只有 A 满足已设条件" }).waitFor();
-  assert.equal(apiRequests.compare, 1, "initial comparison should load once");
-  assert.equal(await page.getByText("34 分钟", { exact: true }).count(), 1);
-  assert.equal(await page.getByText("42 分钟", { exact: true }).count(), 1);
+  await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
+  await page.getByRole("heading", { name: "一个工作地，多个小区怎么选？" }).waitFor();
+  await page.waitForFunction(() => {
+    const status = document.querySelector("[data-testid='map-provider-status']")?.getAttribute("data-status");
+    return ["not-configured", "ready", "error"].includes(status ?? "");
+  }, { timeout: 30000 });
+  const mapConfigResponse = await page.request.get(new URL("/api/v1/map-config", baseUrl).href);
+  assert.equal(mapConfigResponse.ok(), true, "map configuration endpoint should respond");
+  const mapConfig = await mapConfigResponse.json();
 
-  const compareRequestsBeforeToggle = apiRequests.compare;
-  await page.getByRole("switch", { name: "将公园步行设为必须条件" }).click();
-  await page.getByRole("heading", { name: "两套都不满足全部硬条件" }).waitFor();
-  assert.ok(apiRequests.evaluate <= 4, "rapid threshold edits should be debounced");
-  assert.equal(await page.getByText("19 分钟", { exact: true }).count(), 1);
-  assert.equal(await page.getByText("7 分钟", { exact: true }).count(), 1);
-  assert.equal(apiRequests.compare, compareRequestsBeforeToggle);
-  assert.ok(apiRequests.evaluate >= 1, "threshold changes should call evaluate");
+  if (mapConfig.enabled) {
+    await selectAreaOption('select[aria-label="省份"]', "北京市");
+    await selectAreaOption('select[aria-label="城市"]', "北京市");
+    await selectAreaOption('select[aria-label="区域"]', "朝阳");
+    await searchAndSelect("工作地", "搜索工作地", "望京SOHO", "望京");
+    await page.locator(".recommendation-list li").first().waitFor({ timeout: 30000 });
+    assert.ok(await page.locator(".recommendation-list li").count() >= 2, "workplace selection should recommend nearby community POIs");
+    await page.getByRole("button", { name: "按当前条件筛选附近小区" }).click();
+    await page.locator(".evidence-card").first().waitFor({ timeout: 60000 });
+    await page.waitForFunction(() => document.querySelector(".overview-panel h2")?.textContent !== "正在计算真实路线…", { timeout: 60000 });
+    assert.ok(apiRequests.evaluate >= 1, "route results should be evaluated by the existing API rules");
+    assert.ok(await page.locator(".home-comparison-card").count() >= 2, "recommended communities should be compared");
+    await page.getByTestId("recommendation-summary").waitFor();
 
-  const parkLimit = page.getByRole("slider", { name: "公园步行时长上限" });
-  const evaluateRequestsBeforeSlider = apiRequests.evaluate;
-  for (let step = 0; step < 5; step += 1) await parkLimit.press("ArrowRight");
-  await page.getByRole("heading", { name: "只有 A 满足已设条件" }).waitFor();
-  assert.ok(apiRequests.evaluate > evaluateRequestsBeforeSlider);
-  assert.equal(apiRequests.compare, compareRequestsBeforeToggle);
+    const evaluateBeforeFilterChange = apiRequests.evaluate;
+    const routeOptionsBeforeFilterChange = await page.locator(".map-route-option").count();
+    const filterEvaluation = page.waitForResponse(response => response.url().endsWith("/api/v1/evaluate") && response.request().method() === "POST");
+    await page.getByRole("switch", { name: "将公园步行设为必须条件" }).click();
+    await filterEvaluation;
+    assert.ok(apiRequests.evaluate > evaluateBeforeFilterChange, "changing a filter should reevaluate stored route evidence");
+    assert.equal(await page.locator(".map-route-option").count(), routeOptionsBeforeFilterChange, "filter changes should not request new routes");
 
-  for (let step = 0; step < 5; step += 1) await parkLimit.press("ArrowLeft");
-  await page.getByRole("heading", { name: "两套都不满足全部硬条件" }).waitFor();
+    await page.getByRole("button", { name: "恢复默认条件" }).click();
+    await page.getByRole("button", { name: "上班通勤" }).click();
+  } else {
+    assert.equal(await page.locator(".comparison-placeholder").count(), 1, "unconfigured state should avoid demo calculations");
+  }
 
-  await page.getByRole("button", { name: "查看 A 的公园路线证据" }).click();
-  await page.getByText("绕行一段弯行路后，从公园南门进入").waitFor();
-  const desktopOverflow = await page.evaluate(
-    () => document.documentElement.scrollWidth > window.innerWidth,
-  );
-  assert.equal(desktopOverflow, false, "desktop layout should not overflow horizontally");
-  assert.deepEqual(externalRequests, [], "the demo should make no external network requests");
-  await page.screenshot({ path: join(tmpdir(), "self-livemap-desktop.png"), fullPage: true });
+  for (const viewport of [
+    { width: 1280, height: 800 },
+    { width: 1440, height: 900 },
+    { width: 1920, height: 1080 },
+  ]) {
+    await page.setViewportSize(viewport);
+    const layout = await page.evaluate(() => ({
+      overflow: document.documentElement.scrollWidth > window.innerWidth,
+      sidebarRight: document.querySelector(".filter-sidebar")?.getBoundingClientRect().right ?? null,
+      mainLeft: document.querySelector(".comparison-main")?.getBoundingClientRect().left ?? null,
+      mapWidth: document.querySelector(".map-workspace")?.getBoundingClientRect().width ?? null,
+    }));
+    assert.equal(layout.overflow, false, `layout should not overflow at ${viewport.width}px`);
+    assert.ok(layout.sidebarRight !== null && layout.mainLeft !== null && layout.sidebarRight < layout.mainLeft);
+    assert.ok(layout.mapWidth !== null && layout.mapWidth > 0);
+    await page.screenshot({ path: join(artifactsDir, `ui-${viewport.width}x${viewport.height}.png`), fullPage: false });
+  }
+
+  if (mapConfig.enabled) {
+    const status = await page.getByTestId("map-provider-status").getAttribute("data-status");
+    assert.equal(status, "ready", "configured AMap JS API should initialize");
+    assert.ok(externalRequests.length > 0, "configured AMap should load its online SDK");
+    assert.ok(externalRequests.every(url => {
+      const hostname = new URL(url).hostname;
+      return ["amap.com", "autonavi.com", "amapauto.com"].some(domain => hostname === domain || hostname.endsWith(`.${domain}`));
+    }), "configured map should request resources only from AMap domains");
+  } else {
+    assert.equal(await page.getByTestId("map-provider-status").getAttribute("data-status"), "not-configured");
+    assert.deepEqual(externalRequests, [], "unconfigured map should not contact external services");
+  }
+  assert.deepEqual(browserErrors, [], "the page should not emit browser console errors");
 
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
-    const mobileOverflow = await page.evaluate(
-      () => document.documentElement.scrollWidth > window.innerWidth,
-    );
-    assert.equal(mobileOverflow, false, `layout should not overflow at ${width}px`);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false, `layout should not overflow at ${width}px`);
   }
-  await page.screenshot({ path: join(tmpdir(), "self-livemap-mobile.png"), fullPage: true });
-
-  console.log(
-    `Browser checks passed (Playwright 1.62): compare=${apiRequests.compare}, evaluate=${apiRequests.evaluate}. Screenshots: ${tmpdir()}`,
-  );
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: join(artifactsDir, "ui-390x844.png"), fullPage: false });
+  console.log("Browser checks passed (Playwright 1.62). Screenshots: web/artifacts");
 } finally {
   await browser.close();
 }
