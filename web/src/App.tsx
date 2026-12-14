@@ -239,10 +239,11 @@ export function App() {
     <div className="app-shell">
       <header className="site-header">
         <a className="brand" href="#top" aria-label="住这儿，回到顶部">
-          <span>住这儿</span><span className="brand-dot" aria-hidden="true">·</span>
+          <img src="/favicon.svg" width="34" height="34" alt="" />住这儿
         </a>
         <nav className="site-nav" aria-label="主导航">
           <a className="site-nav-link is-active" href="#top" aria-current="page">房源对比</a>
+          <a className="site-nav-link" href="#map-title">查看地图</a>
         </nav>
         <div className="header-meta"><span className="demo-pill"><i aria-hidden="true" />高德路线</span></div>
       </header>
@@ -250,11 +251,9 @@ export function App() {
       <main id="top" className="page-content">
         <section className="page-intro" aria-labelledby="page-title">
           <div className="hero-copy">
-            <p className="eyebrow">房源出行对比</p>
             <h1 id="page-title">一个工作地，多个小区怎么选？</h1>
           </div>
-          <p className="hero-description">选定行政区和地点，对比每个小区的公交通勤与附近公园步行时间。</p>
-          <a className="hero-action" href="#map-title">查看地图</a>
+          <p className="hero-description">比一比上班要多久，走到公园有多远。</p>
         </section>
 
         <div className="comparison-workspace">
@@ -269,39 +268,18 @@ export function App() {
               comparing={calculating}
               error={error}
             />
-            <div className="filter-sidebar-intro filter-sidebar-secondary">
-              <h2>你的生活半径</h2>
-              <p>时间上限只改变筛选判断，不会重新请求路线。</p>
+            <div className="filter-sidebar-secondary">
+              <h2>出行偏好</h2>
+              <p>设置时间上限，选择哪些条件必须满足。</p>
             </div>
-            <section className="filter-step" aria-labelledby="limit-step-title">
-              <div className="filter-step-heading">
-                <span className="workflow-index" aria-hidden="true">01</span>
-                <div><h3 id="limit-step-title">时间上限</h3><p>设置你能接受的最长出行时间</p></div>
-              </div>
-              <div className="filter-step-controls">
-                {requirements.map(requirement => <RequirementLimitControl
-                  key={requirement.id}
-                  requirement={requirement}
-                  disabled={calculating}
-                  onLimitChange={maxValue => updateRequirement(requirement.category, { maxValue })}
-                />)}
-              </div>
-            </section>
-            <section className="filter-step" aria-labelledby="filter-step-title">
-              <div className="filter-step-heading">
-                <span className="workflow-index" aria-hidden="true">02</span>
-                <div><h3 id="filter-step-title">筛选条件</h3><p>选择哪些项目必须达标</p></div>
-              </div>
-              <div className="requirement-mode-list">
-                {requirements.map(requirement => <RequirementModeControl
-                  key={requirement.id}
-                  requirement={requirement}
-                  disabled={calculating}
-                  onRequiredChange={required => updateRequirement(requirement.category, { required })}
-                />)}
-              </div>
-            </section>
-            <p className="sidebar-help">计入筛选的项目必须全部满足；仅对比的项目仍显示时间。等于上限也算达标。</p>
+            {requirements.map(requirement => <RequirementLimitControl
+              key={requirement.id}
+              requirement={requirement}
+              disabled={calculating}
+              onLimitChange={maxValue => updateRequirement(requirement.category, { maxValue })}
+              onRequiredChange={required => updateRequirement(requirement.category, { required })}
+            />)}
+            <p className="sidebar-help">计入筛选的项目需全部达标。等于上限也算达标，调整条件不会重新规划路线。</p>
             <button
               type="button"
               className="reset-filters"
@@ -311,7 +289,7 @@ export function App() {
           </aside>
 
           <div className="comparison-main">
-            <div className="candidate-comparison-grid" aria-label="当前场景的小区对比">
+            {(comparison || calculating) && <div className="candidate-comparison-grid" aria-label="当前场景的小区对比">
               {comparison ? comparison.homes.map((home, index) => <HomeComparisonCard
                 key={home.homeId}
                 home={home}
@@ -322,11 +300,11 @@ export function App() {
                 pending={comparisonPending}
               />) : (
                 <div className="comparison-placeholder">
-                  <strong>{calculating ? "正在规划候选路线" : "等待你选择比较地点"}</strong>
-                  <span>{calculating ? "逐个小区计算通勤和附近公园步行路线。" : "确认 1 个工作地和至少 2 个小区后，点击“开始对比”。"}</span>
+                  <strong>正在规划路线…</strong>
+                  <span>正在计算各小区的通勤和公园步行时间。</span>
                 </div>
               )}
-            </div>
+            </div>}
 
             <MapWorkspace
               comparison={comparison}
@@ -341,7 +319,7 @@ export function App() {
                 setOpenEvidenceId(id);
               }}
             >
-              <section className={`overview-panel ${comparison ? `overview-${comparison.overallStatus}` : ""}`} aria-labelledby="overview-title" aria-live="polite">
+              {(comparison || error) && <section className={`overview-panel ${comparison ? `overview-${comparison.overallStatus}` : ""}`} aria-labelledby="overview-title" aria-live="polite">
                 <div className="overview-heading">
                   <div>
                     <p className="section-kicker">当前筛选结果</p>
@@ -358,20 +336,9 @@ export function App() {
                 </div>
                 {comparison && <a className="overview-link" href="#evidence-title">查看路线详情</a>}
                 {!comparison && error && <button type="button" className="overview-retry" onClick={retry}>重试</button>}
-              </section>
+              </section>}
             </MapWorkspace>
 
-            <section className="community-voice-preview" aria-labelledby="community-voice-title" data-testid="community-feedback-preview">
-              <div className="section-heading community-voice-heading">
-                <div><p className="section-kicker">社区口碑 · 功能预览</p><h2 id="community-voice-title">路线之外，也看看日常体验</h2></div>
-                <span className="demo-only-label">虚构演示 · 非真实评价</span>
-              </div>
-              <p className="community-voice-disclaimer">以下关键词与字号只用于演示，不对应任何实际小区或住户，也不代表真实词频。</p>
-              <ul className="community-voice-cloud" aria-label="模拟词频的社区生活评价关键词">
-                {COMMUNITY_VOICE_TERMS.map(term => <li key={term.text} className={`community-voice-word word-${term.size} tone-${term.tone}`}>{term.text}</li>)}
-              </ul>
-              <p className="community-voice-future">后续接入授权评价来源后，可展示来源、更新时间、评价数量和多维口碑摘要。</p>
-            </section>
 
             {error && <div className="error-banner" role="alert"><span>{error}</span><button type="button" onClick={retry}>重试</button></div>}
 
@@ -408,6 +375,20 @@ export function App() {
               </div>
             </section>}
 
+            <details className="usage-explanation">
+              <summary>社区口碑预览 · 虚构演示</summary>
+              <section className="community-voice-preview" aria-labelledby="community-voice-title" data-testid="community-feedback-preview">
+                <div className="section-heading community-voice-heading">
+                  <div><p className="section-kicker">社区口碑 · 功能预览</p><h2 id="community-voice-title">路线之外，也看看日常体验</h2></div>
+                  <span className="demo-only-label">虚构演示 · 非真实评价</span>
+                </div>
+                <p className="community-voice-disclaimer">以下关键词与字号只用于演示，不对应任何实际小区或住户，也不代表真实词频。</p>
+                <ul className="community-voice-cloud" aria-label="模拟词频的社区生活评价关键词">
+                  {COMMUNITY_VOICE_TERMS.map(term => <li key={term.text} className={`community-voice-word word-${term.size} tone-${term.tone}`}>{term.text}</li>)}
+                </ul>
+                <p className="community-voice-future">后续接入授权评价来源后，可展示来源、更新时间、评价数量和多维口碑摘要。</p>
+              </section>
+            </details>
             <details className="usage-explanation">
               <summary>结果如何计算</summary>
               <p>你选中的工作地用于公交通勤规划；每个小区会搜索 5 公里内的公园候选，优先检查最近的 3 个，再取其中有路线结果且步行时间最短的一条。</p>
@@ -446,21 +427,22 @@ function HomeComparisonCard({
     <article className="home-comparison-card" data-testid={`summary-${letter}`} style={style}>
       <span className="candidate-letter">{letter}</span>
       <div className="home-comparison-copy">
-        <div className="home-comparison-name"><h3>{home.label}</h3><span>已选地点</span></div>
+        <div className="home-comparison-name"><h3 title={home.label}>{home.label}</h3></div>
         <p>{scenario}</p>
       </div>
       <div className="home-comparison-result">
-        <strong>{formatDuration(evidence?.durationSec ?? null)}</strong>
+        <strong className={evidence?.durationSec == null ? "time-missing" : undefined}>{formatDuration(evidence?.durationSec ?? null)}</strong>
         <span className={`home-comparison-status status-${pending ? "unknown" : verdict?.status ?? "unknown"}`}>{status}</span>
       </div>
     </article>
   );
 }
 
-function RequirementLimitControl({ requirement, disabled, onLimitChange }: {
+function RequirementLimitControl({ requirement, disabled, onLimitChange, onRequiredChange }: {
   requirement: Requirement;
   disabled: boolean;
   onLimitChange: (maxValue: number) => void;
+  onRequiredChange: (required: boolean) => void;
 }) {
   const label = requirementLabel(requirement.category);
   const minutes = requirement.maxValue / 60;
@@ -470,28 +452,16 @@ function RequirementLimitControl({ requirement, disabled, onLimitChange }: {
   const step = isCommute ? 5 : 1;
   return (
     <article className={`requirement-limit requirement-${requirement.category}`}>
-      <div className="requirement-limit-heading"><div><h4>{label}</h4><p>{isCommute ? "到同一个工作地点" : "到附近公园入口"}</p></div></div>
+      <div className="requirement-limit-heading">
+        <h3>{label}</h3>
+        <button type="button" className={`requirement-switch ${requirement.required ? "is-required" : ""}`} role="switch" aria-checked={requirement.required} aria-label={`将${label}设为必须条件`} disabled={disabled} onClick={() => onRequiredChange(!requirement.required)}>
+          <span className="switch-knob" /><span>{requirement.required ? "计入筛选" : "仅对比"}</span>
+        </button>
+      </div>
       <div className="limit-row"><label htmlFor={`${requirement.id}-range`}>可接受上限</label><output htmlFor={`${requirement.id}-range`}>{minutes}<small> 分钟</small></output></div>
       <input id={`${requirement.id}-range`} className="limit-range" type="range" min={min} max={max} step={step} value={minutes} disabled={disabled} aria-label={`${label}时长上限`} onChange={event => onLimitChange(Number(event.currentTarget.value) * 60)} />
       <div className="range-scale" aria-hidden="true"><span>{min} 分</span><span>{max} 分</span></div>
     </article>
-  );
-}
-
-function RequirementModeControl({ requirement, disabled, onRequiredChange }: {
-  requirement: Requirement;
-  disabled: boolean;
-  onRequiredChange: (required: boolean) => void;
-}) {
-  const label = requirementLabel(requirement.category);
-  const isCommute = requirement.category === "commute";
-  return (
-    <div className="requirement-mode-row">
-      <div><strong>{label}</strong><p>{isCommute ? "通勤时间" : "公园步行时间"}</p></div>
-      <button type="button" className={`requirement-switch ${requirement.required ? "is-required" : ""}`} role="switch" aria-checked={requirement.required} aria-label={`将${label}设为必须条件`} disabled={disabled} onClick={() => onRequiredChange(!requirement.required)}>
-        <span className="switch-knob" /><span>{requirement.required ? "计入筛选" : "仅对比"}</span>
-      </button>
-    </div>
   );
 }
 
@@ -524,7 +494,7 @@ function EvidenceCard({ category, pending, requirement, comparison, openEvidence
           return (
             <div className="metric-column" key={home.homeId} style={style}>
               <div className="metric-candidate"><span className="mini-letter">{letter}</span><span>{home.label}</span></div>
-              <p className="metric-value">{formatDuration(evidence?.durationSec ?? null)}</p>
+              <p className={evidence?.durationSec == null ? "time-missing" : "metric-value"}>{formatDuration(evidence?.durationSec ?? null)}</p>
               <span className={`metric-status status-${pending ? "unknown" : verdict?.status ?? "unknown"}`}><i aria-hidden="true" /> {evidence?.errorCode ? "待核实" : pending ? "等待更新判定" : getVerdictLabel(verdict)}</span>
               <button type="button" className="route-toggle" aria-expanded={expanded} aria-controls={`route-${evidenceId}`} aria-label={`查看 ${letter} 的${isCommute ? "通勤" : "公园"}路线证据`} disabled={!evidence} onClick={() => onToggleEvidence(expanded ? null : evidenceId)}>
                 {expanded ? "收起路线步骤" : "展开路线步骤"}<span aria-hidden="true">{expanded ? "−" : "+"}</span>

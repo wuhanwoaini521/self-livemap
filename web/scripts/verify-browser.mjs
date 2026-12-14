@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { chromium } from "playwright";
 
 const baseUrl = process.env.BASE_URL ?? "http://127.0.0.1:5173";
-const artifactsDir = join(process.cwd(), "artifacts");
+const artifactsDir = process.env.ARTIFACTS_DIR ?? join(process.cwd(), "artifacts");
 mkdirSync(artifactsDir, { recursive: true });
 const browser = await chromium.launch({ headless: true });
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -38,7 +38,7 @@ async function selectAreaOption(selector, preferredText) {
 }
 
 async function searchAndSelect(inputLabel, buttonLabel, keyword, resultIncludes) {
-  await page.getByLabel(inputLabel).fill(keyword);
+  await page.getByRole("textbox", { name: inputLabel, exact: true }).fill(keyword);
   await page.getByRole("button", { name: buttonLabel }).click();
   const results = page.locator(".place-results button");
   await results.first().waitFor({ timeout: 20000 });
@@ -61,6 +61,7 @@ try {
     const status = document.querySelector("[data-testid='map-provider-status']")?.getAttribute("data-status");
     return ["not-configured", "ready", "error"].includes(status ?? "");
   }, { timeout: 30000 });
+  await page.screenshot({ path: join(artifactsDir, "home.png") });
   const mapConfigResponse = await page.request.get(new URL("/api/v1/map-config", baseUrl).href);
   assert.equal(mapConfigResponse.ok(), true, "map configuration endpoint should respond");
   const mapConfig = await mapConfigResponse.json();
@@ -88,9 +89,16 @@ try {
     assert.equal(await page.locator(".map-route-option").count(), routeOptionsBeforeFilterChange, "filter changes should not request new routes");
 
     await page.getByRole("button", { name: "恢复默认条件" }).click();
+    await page.getByRole("button", { name: "公园步行" }).click();
+    const routeToggle = page.getByRole("button", { name: "查看 A 的公园路线证据" });
+    await routeToggle.click();
+    assert.equal(await routeToggle.getAttribute("aria-expanded"), "true");
+    await page.getByTestId("park-card").locator(".route-detail").waitFor();
+    await routeToggle.click();
     await page.getByRole("button", { name: "上班通勤" }).click();
+    await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   } else {
-    assert.equal(await page.locator(".comparison-placeholder").count(), 1, "unconfigured state should avoid demo calculations");
+    assert.equal(await page.locator(".home-comparison-card, .evidence-card, .map-route-option").count(), 0, "unconfigured state should avoid demo calculations");
   }
 
   for (const viewport of [
@@ -132,7 +140,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: join(artifactsDir, "ui-390x844.png"), fullPage: false });
-  console.log("Browser checks passed (Playwright 1.62). Screenshots: web/artifacts");
+  console.log("Browser checks passed (Playwright 1.62). Screenshots:", artifactsDir);
 } finally {
   await browser.close();
 }

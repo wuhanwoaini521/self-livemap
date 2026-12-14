@@ -137,9 +137,7 @@ export function LocationPicker({
   const regionCode = districtCode || cityCode;
   const workSearch = usePlaceSearch(sdk, regionCode || undefined);
   const homeSearch = usePlaceSearch(sdk, regionCode || undefined);
-  const selectedProvince = useMemo(() => provinces.find(item => item.adcode === provinceCode), [provinces, provinceCode]);
   const selectedCity = useMemo(() => cities.find(item => item.adcode === cityCode), [cities, cityCode]);
-  const selectedDistrict = useMemo(() => districts.find(item => item.adcode === districtCode), [districts, districtCode]);
   const canCompare = Boolean(workplace && homes.length >= 2 && homes.length <= MAX_HOMES && regionCode);
 
   useEffect(() => {
@@ -292,43 +290,38 @@ export function LocationPicker({
     <section className="location-picker" aria-labelledby="location-picker-title">
       <div className="location-picker-heading">
         <div>
-          <p className="section-kicker">开始比较</p>
-          <h2 id="location-picker-title">选择工作地和小区</h2>
+          <h2 id="location-picker-title">选择地点</h2>
         </div>
-        <span className="location-count">{homes.length}/{MAX_HOMES}</span>
+        <span className="location-count">已选 {homes.length} / {MAX_HOMES} 个小区</span>
       </div>
-      <p className="location-picker-intro">先限定省、市、区，再从高德地点结果中确认位置。每次最多比较 5 个小区。</p>
+      <div className="area-label">所在地区</div>
 
       <div className="area-select-grid">
         <label>
-          <span>省份</span>
           <select aria-label="省份" value={provinceCode} disabled={!mapReady || provinces.length === 0} onChange={event => changeProvince(event.currentTarget.value)}>
-            <option value="">选择省份</option>
+            <option value="">省份</option>
             {provinces.map(item => <option key={item.adcode} value={item.adcode}>{item.name}</option>)}
           </select>
         </label>
         <label>
-          <span>城市</span>
           <select aria-label="城市" value={cityCode} disabled={!provinceCode || cities.length === 0} onChange={event => changeCity(event.currentTarget.value)}>
-            <option value="">选择城市</option>
+            <option value="">城市</option>
             {cities.map(item => <option key={item.adcode} value={item.adcode}>{item.name}</option>)}
           </select>
         </label>
         <label>
-          <span>区域</span>
           <select aria-label="区域" value={districtCode} disabled={!cityCode || districts.length === 0} onChange={event => changeDistrict(event.currentTarget.value)}>
-            <option value="">选择区域</option>
+            <option value="">区域</option>
             {districts.map(item => <option key={item.adcode} value={item.adcode}>{item.name}</option>)}
           </select>
         </label>
       </div>
       {districtError && <p className="field-message" role="alert">{districtError}</p>}
-      {!mapReady && <p className="field-message">正在连接高德地点服务；请确认 JS API Key 和安全密钥已配置。</p>}
-      {selectedProvince && selectedCity && selectedDistrict && <p className="selected-area">当前范围：{selectedProvince.name} · {selectedCity.name} · {selectedDistrict.name}</p>}
+      {!mapReady && <p className="field-message">地点选择需要连接高德地图，请查看地图服务状态。</p>}
 
       <PlaceSearchField
         title="工作地"
-        description="搜索公司、园区、写字楼或地铁站"
+        description="公共交通到这里"
         query={workQuery}
         setQuery={setWorkQuery}
         search={workSearch.search}
@@ -349,7 +342,7 @@ export function LocationPicker({
           <strong id="nearby-neighborhoods-title">公司附近的小区</strong>
           <span>5 公里内</span>
         </div>
-        <p>按直线距离推荐地图中的住宅小区 POI。加入后会按你的通勤和公园条件筛选；这里不提供在售/在租房源或价格。</p>
+        <p>按直线距离排序，仅展示小区位置，不含房源或价格。</p>
         {recommendationsLoading && <p className="recommendation-status" role="status">正在查找附近小区…</p>}
         {recommendationsError && <p className="field-message" role="alert">{recommendationsError}</p>}
         {!recommendationsLoading && !recommendationsError && recommendedNeighborhoods.length === 0 && <p className="recommendation-status">暂未找到附近小区，可用下方搜索手动添加。</p>}
@@ -399,12 +392,11 @@ export function LocationPicker({
           </span>
         </li>)}
       </ul>}
-      <p className="location-note">有入口坐标时优先使用入口；否则地图点位可能是小区中心。只有确认该点可代表门口后，系统才会据此判定达标。</p>
+      {homes.length > 0 && <p className="location-note">地图点位可能在小区中心，请核对入口位置后再确认。</p>}
       {error && <p className="field-message field-error" role="alert">{error}</p>}
       <button type="button" className="analyze-button" disabled={!canCompare || comparing} onClick={onCompare}>
         {comparing ? "正在计算路线…" : "开始对比"}
       </button>
-      {!workplace && <p className="analyze-hint">需要 1 个工作地和至少 2 个候选小区</p>}
     </section>
   );
 }
@@ -457,8 +449,8 @@ function PlaceSearchField({
         </div>
       ) : (
         <form className="place-search-row" onSubmit={event => { event.preventDefault(); search(query); }}>
-          <input id={id} value={query} disabled={disabled} placeholder={title === "工作地" ? "输入单位或办公地点" : "输入小区名称"} onChange={event => setQuery(event.currentTarget.value)} />
-          <button type="submit" disabled={disabled || !query.trim() || loading}>{loading ? "搜索中" : buttonLabel}</button>
+          <input id={id} value={query} disabled={disabled} placeholder={title === "工作地" ? "公司、园区或地铁站" : "输入小区名称"} onChange={event => setQuery(event.currentTarget.value)} />
+          <button type="submit" aria-label={buttonLabel} disabled={disabled || !query.trim() || loading}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>{loading && "搜索中"}</button>
         </form>
       )}
       {error && <p className="field-message" role="alert">{error}</p>}

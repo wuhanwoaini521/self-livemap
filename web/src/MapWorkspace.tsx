@@ -44,7 +44,6 @@ export function MapWorkspace({ comparison, requirements, selection, onChange, on
         <div className="map-toolbar-leading">
           <div className="map-title-group">
             <h2 id="map-title">地图与路线</h2>
-            <p>{commute ? "公交 / 地铁 · 至工作地点" : "步行 · 至公园入口"}</p>
           </div>
           <div className="map-tabs" role="group" aria-label="出行场景">
             <button type="button" aria-pressed={commute} onClick={() => onChange({ category: "commute", selectedRouteId: null })}>上班通勤</button>
@@ -65,27 +64,25 @@ export function MapWorkspace({ comparison, requirements, selection, onChange, on
           </div>
         </details>
       </div>
-      <div className="map-stage" aria-label="地图预留区域">
+      <div aria-busy={busy} className="map-stage" aria-label="路线地图">
         <AmapCanvas scene={scene} onStatusChange={setMapStatus} />
         <div className="map-context">
-          <span>{commute ? "公共交通 · 至工作地点" : "公园步行 · 至公园入口"}</span>
           <span className="map-context-status" data-testid="map-provider-status" data-status={mapStatus}>{mapStatusLabel}</span>
         </div>
-        <div className="map-legend" aria-label="路线样式预设">
+        {comparison && <div className="map-legend" aria-label="路线样式预设">
           <strong>候选路线</strong>
           {scene.routeOptions.map(route => {
             const index = comparison?.homes.findIndex(home => home.homeId === route.homeId) ?? 0;
             return <span key={route.id} className="map-legend-item" style={{ "--candidate-color": CANDIDATE_COLORS[Math.max(index, 0) % CANDIDATE_COLORS.length] } as CSSProperties}><i aria-hidden="true" />{route.label} · {route.lineStyle === "solid" ? "实线" : "虚线"}</span>;
           })}
-          {!comparison && <span>{scene.markers.length ? "已标记所选地点，开始对比后绘制路线" : "选择地点后标记"}</span>}
-        </div>
+        </div>}
       </div>
-      <div className="map-readout" aria-live="polite">
+      {comparison && <div className="map-readout" aria-live="polite">
         <div><strong>当前显示设置</strong><p>{selection.home === "all" ? `${comparison?.homes.length ?? selectedHomes.length} 个候选` : `候选 ${candidateLabel(Math.max(0, comparison?.homes.findIndex(home => home.homeId === selection.home) ?? selectedHomes.findIndex(home => home.id === selection.home)))}`} · {selection.routesVisible ? `${scene.routes.length} 条已返回路线` : "路线图层已隐藏"} · {selection.rangeVisible ? `${scene.ranges.length} 个 ${selection.radiusM} 米距离圈` : "距离圈已隐藏"}</p><p>当前场景上限 {scene.requirement.maxValue / 60} 分钟 · {scene.requirement.required ? "计入筛选" : "仅对比"}</p></div>
         <p>距离圈表示直线距离，不等于步行可达范围，也不参与时间筛选。</p>
-      </div>
+      </div>}
       {children}
-      <div className="map-route-list" aria-label="选中场景的路线">
+      {comparison && <div className="map-route-list" aria-label="选中场景的路线">
         {scene.routeOptions.map(route => {
           const index = Math.max(0, comparison?.homes.findIndex(home => home.homeId === route.homeId) ?? 0);
           return <button type="button" key={route.id} className="map-route-option" style={{ "--candidate-color": CANDIDATE_COLORS[index % CANDIDATE_COLORS.length] } as CSSProperties} aria-pressed={route.selected} onClick={() => onRouteSelect(route.id)}>
@@ -94,8 +91,7 @@ export function MapWorkspace({ comparison, requirements, selection, onChange, on
           <small>{route.selected ? "已选中 · 下方已展开步骤" : "选择路线并展开步骤"}</small>
         </button>;
         })}
-        {!comparison && <p role="status">{busy ? "正在规划路线…" : "选择地点并开始对比后显示路线。"}</p>}
-      </div>
+      </div>}
       {scene.selectedRoute && <p className="map-selected-note">选中路线：{scene.selectedRoute.origin.label} → {scene.selectedRoute.destination.label}。时间和线条来自高德路线结果。</p>}
     </section>
   );

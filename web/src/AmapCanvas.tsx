@@ -112,51 +112,35 @@ function createOverlays(sdk: AMapSdk, scene: MapScene) {
 }
 
 function MapNotice({ status, hasMarkers, hasRoutes, hasRouteEvidence }: { status: AMapStatus; hasMarkers: boolean; hasRoutes: boolean; hasRouteEvidence: boolean }) {
-  if (status === "ready" && hasMarkers && hasRoutes) return null;
+  if (status === "ready" && hasMarkers && (hasRoutes || !hasRouteEvidence)) return null;
 
   const content = (() => {
     switch (status) {
       case "checking":
-        return { kicker: "地图配置", title: "正在读取高德地图配置", detail: "正在检查 API 服务中的地图凭据。" };
+        return { title: "正在读取高德地图配置", detail: "正在检查 API 服务中的地图凭据。" };
       case "not-configured":
         return {
-          kicker: "高德地图待配置",
-          title: "配置 JS API Key 后加载真实底图",
+          title: "高德地图尚未配置",
           detail: "在 api/.env 设置 AMAP_JS_API_KEY 与 AMAP_SECURITY_JS_CODE，重启 API，并在高德控制台限制允许的域名。",
         };
       case "loading":
-        return { kicker: "高德地图", title: "正在加载地图底图", detail: "首次加载需要从高德地图服务读取在线资源。" };
+        return { title: "正在加载地图底图", detail: "首次加载需要从高德地图服务读取在线资源。" };
       case "error":
         return {
-          kicker: "高德地图连接失败",
           title: "暂时无法加载地图底图",
           detail: "请检查 Key、安全密钥、域名白名单和网络连接。演示路线不会代替真实地图数据。",
         };
       case "ready":
-        return hasMarkers && hasRoutes
-          ? { kicker: "路线数据", title: "当前场景暂无可绘制路线", detail: "地点标记已确认；只有路线服务返回真实几何时才会绘制路线。" }
-          : hasMarkers
-          ? !hasRouteEvidence ? {
-              kicker: "地点已确认",
-              title: "开始对比后规划路线",
-              detail: "地图已标出所选地点；点击“开始对比”后，高德将计算通勤和步行路线。",
-            } : {
-              kicker: "高德底图已连接",
-              title: "当前场景没有可绘制的路线",
-              detail: "地点标记已确认；路线服务没有返回该场景的路线几何。",
-            }
-          : {
-              kicker: "高德底图已连接",
-              title: "选择地点后开始路线对比",
-              detail: "先选择省、市、区，再确认工作地和多个小区；只有高德返回的路线几何会显示在地图上。",
-            };
+        return hasMarkers
+          ? { title: "暂无可绘制的路线", detail: "高德未返回当前场景的路线轨迹。" }
+          : { title: "在地图上看看未来的家", detail: "选好工作地和小区，地图会标出它们的位置。" };
     }
   })();
 
   return (
-    <div className={"map-empty" + (status === "ready" ? " is-map-connected" : "")} role="status">
-      <p className="section-kicker">{content.kicker}</p>
-      <h3>{content.title}</h3>
+    <div className={"map-empty" + (status === "ready" && hasMarkers ? " no-geometry" : "")} role="status">
+      {!hasMarkers && <img src="/favicon.svg" width="42" height="42" alt="" />}
+      {(!hasMarkers || status !== "ready") && <h3>{content.title}</h3>}
       <p>{content.detail}</p>
     </div>
   );
