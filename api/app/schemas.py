@@ -18,6 +18,9 @@ class ApiModel(BaseModel):
 class Category(StrEnum):
     COMMUTE = "commute"
     PARK = "park"
+    MARKET = "market"
+    SUPERMARKET = "supermarket"
+    SUBWAY = "subway"
 
 
 class VerdictStatus(StrEnum):
@@ -98,13 +101,15 @@ class CompareRequest(ApiModel):
         if len(set(self.home_ids)) != len(self.home_ids):
             raise ValueError("homeIds must contain different homes")
         categories = [item.category for item in self.requirements]
-        if set(categories) != set(Category) or len(categories) != 2:
+        if not {Category.COMMUTE, Category.PARK}.issubset(categories) or len(set(categories)) != len(categories):
             raise ValueError("requirements must include commute and park exactly once")
         return self
 
 
 class EvaluateRequest(CompareRequest):
-    evidence: list[Evidence] = Field(min_length=1, max_length=10)
+    home_ids: list[str] = Field(min_length=2, max_length=20)
+    requirements: list[Requirement] = Field(min_length=2, max_length=5)
+    evidence: list[Evidence] = Field(min_length=1, max_length=100)
 
 
 class Verdict(ApiModel):

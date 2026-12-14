@@ -121,3 +121,30 @@ def test_evaluate_accepts_three_selected_candidates() -> None:
     payload = response.json()
     assert [home["label"] for home in payload["homes"]] == ["云岚里（虚构）", "松石巷（虚构）", "新增候选小区"]
     assert payload["overallStatus"] == "some_meet"
+
+
+def test_real_ids_with_one_match_and_additional_facilities():
+    body = request_body()
+    initial = client.post("/api/v1/compare", json=body).json()
+    body["homeIds"] = ["synthetic-1", "synthetic-2"]
+    body["evidence"] = [
+        {**item, "homeId": body["homeIds"][int(item["homeId"] == "home-b")]}
+        for item in initial["evidence"]
+    ]
+    assert client.post("/api/v1/evaluate", json=body).json()["overallStatus"] == "some_meet"
+    for category in ["supermarket", "market", "subway"]:
+        body["requirements"].append({
+            "id": category, "category": category, "maxValue": 600, "required": True,
+        })
+    result = client.post("/api/v1/evaluate", json=body).json()
+    assert {home["status"] for home in result["homes"]} == {"needs_review", "not_met"}
+
+
+def test_authorized_reviews_are_scoped_to_home(monkeypatch, tmp_path):
+    filename = tmp_path / "reviews.json"
+    filename.write_text('{"demo":{"source":"fixture","updatedAt":"2026-01-01","count":3,"summary":"synthetic"}}')
+    monkeypatch.setenv("AUTHORIZED_REVIEWS_FILE", str(filename))
+    assert client.post("/api/v1/reviews", json={"homeId": "demo"}).json()["count"] == 3
+    assert client.post("/api/v1/reviews", json={"homeId": "other"}).json() is None
+    filename.write_text("invalid")
+    assert client.post("/api/v1/reviews", json={"homeId": "demo"}).status_code == 503

@@ -16,3 +16,6 @@ web/.env.local
 web/.env.*.local
 *.py[cod]
 *.tsbuildinfo
+
+api/reviews.local.json
+web/artifacts/

@@ -43,8 +43,8 @@ export interface AMapTransitPlan {
   walking_distance?: number;
   segments?: Array<{
     instruction?: string;
-    walking?: { steps?: Array<{ instruction?: string }> };
-    transit?: { lines?: Array<{ name?: string }> };
+    walking?: { steps?: Array<{ instruction?: string; path?: AMapPoint[] }> };
+    transit?: { lines?: Array<{ name?: string; path?: AMapPoint[]; geton?: { name?: string }; getoff?: { name?: string }; via_num?: number }> };
   }>;
   path?: AMapPoint[];
 }

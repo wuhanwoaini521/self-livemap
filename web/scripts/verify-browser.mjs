@@ -71,30 +71,34 @@ try {
     await selectAreaOption('select[aria-label="城市"]', "北京市");
     await selectAreaOption('select[aria-label="区域"]', "朝阳");
     await searchAndSelect("工作地", "搜索工作地", "望京SOHO", "望京");
-    await page.locator(".recommendation-list li").first().waitFor({ timeout: 30000 });
+    await page.locator(".recommendation-run-button").waitFor({ timeout: 30000 });
     assert.ok(await page.locator(".recommendation-list li").count() >= 2, "workplace selection should recommend nearby community POIs");
     await page.getByRole("button", { name: "按当前条件筛选附近小区" }).click();
-    await page.locator(".evidence-card").first().waitFor({ timeout: 60000 });
-    await page.waitForFunction(() => document.querySelector(".overview-panel h2")?.textContent !== "正在计算真实路线…", { timeout: 60000 });
+    await page.locator(".home-info").waitFor({ timeout: 60000 });
+    await page.getByRole("button", { name: "查 1 公里生活圈" }).click();
+    await page.locator(".service-row").first().waitFor();
+    console.log("Nearby categories with results", await page.locator(".service-row").filter({hasNotText:/查询失败|未找到/}).count());
     assert.ok(apiRequests.evaluate >= 1, "route results should be evaluated by the existing API rules");
-    assert.ok(await page.locator(".home-comparison-card").count() >= 2, "recommended communities should be compared");
+    assert.ok(await page.locator(".selected-home-list li").count() >= 2);
+    assert.ok(await page.locator(".home-comparison-card").count() >= 1, "show the first nonempty result group");
     await page.getByTestId("recommendation-summary").waitFor();
 
     const evaluateBeforeFilterChange = apiRequests.evaluate;
-    const routeOptionsBeforeFilterChange = await page.locator(".map-route-option").count();
+    const selectedBefore = await page.locator(".selected-home-list li").count();
     const filterEvaluation = page.waitForResponse(response => response.url().endsWith("/api/v1/evaluate") && response.request().method() === "POST");
     await page.getByRole("switch", { name: "将公园步行设为必须条件" }).click();
-    await filterEvaluation;
+    const evaluation = await filterEvaluation;
     assert.ok(apiRequests.evaluate > evaluateBeforeFilterChange, "changing a filter should reevaluate stored route evidence");
-    assert.equal(await page.locator(".map-route-option").count(), routeOptionsBeforeFilterChange, "filter changes should not request new routes");
+    assert.equal((await evaluation.json()).homes.length, selectedBefore, "reevaluate all candidates across groups");
 
     await page.getByRole("button", { name: "恢复默认条件" }).click();
     await page.getByRole("button", { name: "公园步行" }).click();
-    const routeToggle = page.getByRole("button", { name: "查看 A 的公园路线证据" });
-    await routeToggle.click();
-    assert.equal(await routeToggle.getAttribute("aria-expanded"), "true");
-    await page.getByTestId("park-card").locator(".route-detail").waitFor();
-    await routeToggle.click();
+    const steps = page.locator(".route-detail summary");
+    if (await steps.count()) {
+      await steps.click();
+      assert.equal(await page.locator(".route-detail").evaluate(node => node.open), true);
+      await steps.click();
+    } else await page.locator(".route-warning").waitFor();
     await page.getByRole("button", { name: "上班通勤" }).click();
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   } else {
@@ -116,7 +120,7 @@ try {
     assert.equal(layout.overflow, false, `layout should not overflow at ${viewport.width}px`);
     assert.ok(layout.sidebarRight !== null && layout.mainLeft !== null && layout.sidebarRight < layout.mainLeft);
     assert.ok(layout.mapWidth !== null && layout.mapWidth > 0);
-    await page.screenshot({ path: join(artifactsDir, `ui-${viewport.width}x${viewport.height}.png`), fullPage: false });
+    if (!mapConfig.enabled) await page.screenshot({ path: join(artifactsDir, `ui-${viewport.width}x${viewport.height}.png`), fullPage: false });
   }
 
   if (mapConfig.enabled) {
@@ -139,7 +143,7 @@ try {
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(() => window.scrollTo(0, 0));
-  await page.screenshot({ path: join(artifactsDir, "ui-390x844.png"), fullPage: false });
+  if (!mapConfig.enabled) await page.screenshot({ path: join(artifactsDir, "ui-390x844.png"), fullPage: false });
   console.log("Browser checks passed (Playwright 1.62). Screenshots:", artifactsDir);
 } finally {
   await browser.close();

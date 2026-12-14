@@ -147,6 +147,8 @@ def summarize_comparison(homes: list[HomeResult]) -> OverallStatus:
         return OverallStatus.BOTH_MEET
 
     statuses = {home.home_id: home.status for home in homes}
+    if set(statuses) != {"home-a", "home-b"}:
+        return OverallStatus.SOME_MEET
     if len(homes) == 2 and statuses.get("home-a") == HomeStatus.MEETS_REQUIREMENTS:
         return OverallStatus.ONLY_A_MEETS
     if len(homes) == 2 and statuses.get("home-b") == HomeStatus.MEETS_REQUIREMENTS:

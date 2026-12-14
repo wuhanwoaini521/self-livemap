@@ -14,6 +14,7 @@ interface Props {
   homes: LocationRef[];
   onWorkplaceChange: (location: LocationRef | null) => void;
   onHomesChange: (locations: LocationRef[]) => void;
+  children: React.ReactNode;
   onCompare: () => void;
   onRecommend: (locations: LocationRef[]) => void;
   comparing: boolean;
@@ -27,8 +28,8 @@ interface SearchState {
   searched: boolean;
 }
 
-const MAX_HOMES = 5;
-const MAX_RECOMMENDATIONS = 5;
+const MAX_HOMES = 20;
+const MAX_RECOMMENDATIONS = 20;
 const NEIGHBORHOOD_SEARCH_RADIUS_M = 5000;
 
 function districtOptions(result: AMapSearchResult): AMapDistrict[] {
@@ -115,6 +116,7 @@ export function LocationPicker({
   homes,
   onWorkplaceChange,
   onHomesChange,
+  children,
   onCompare,
   onRecommend,
   comparing,
@@ -281,36 +283,33 @@ export function LocationPicker({
       const location = locationFromPoi(poi, selectedCity?.citycode);
       if (location && !uniqueHomes.has(location.id)) uniqueHomes.set(location.id, location);
     }
-    return [...uniqueHomes.values()].slice(0, MAX_HOMES);
+    return [...uniqueHomes.values()].slice(0, Math.min(MAX_HOMES, homes.length + 5));
   };
 
+  const nextHomes = recommendedHomesForComparison();
+  const newCount = nextHomes.length - homes.length;
+  const searchLabel = newCount === 0 ? "已加入全部可选小区"
+    : homes.length ? `继续筛选附近小区（新增 ${newCount} 个）` : "按当前条件筛选附近小区";
   const removeHome = (id: string) => onHomesChange(homes.filter(home => home.id !== id));
 
   return (
     <section className="location-picker" aria-labelledby="location-picker-title">
-      <div className="location-picker-heading">
-        <div>
-          <h2 id="location-picker-title">选择地点</h2>
-        </div>
-        <span className="location-count">已选 {homes.length} / {MAX_HOMES} 个小区</span>
-      </div>
-      <div className="area-label">所在地区</div>
-
+      <h2 id="location-picker-title" className="compact-title"><i>01</i>工作地</h2>
       <div className="area-select-grid">
         <label>
-          <select aria-label="省份" value={provinceCode} disabled={!mapReady || provinces.length === 0} onChange={event => changeProvince(event.currentTarget.value)}>
+          <select aria-label="省份" value={provinceCode} disabled={comparing || !mapReady || provinces.length === 0} onChange={event => changeProvince(event.currentTarget.value)}>
             <option value="">省份</option>
             {provinces.map(item => <option key={item.adcode} value={item.adcode}>{item.name}</option>)}
           </select>
         </label>
         <label>
-          <select aria-label="城市" value={cityCode} disabled={!provinceCode || cities.length === 0} onChange={event => changeCity(event.currentTarget.value)}>
+          <select aria-label="城市" value={cityCode} disabled={comparing || !provinceCode || cities.length === 0} onChange={event => changeCity(event.currentTarget.value)}>
             <option value="">城市</option>
             {cities.map(item => <option key={item.adcode} value={item.adcode}>{item.name}</option>)}
           </select>
         </label>
         <label>
-          <select aria-label="区域" value={districtCode} disabled={!cityCode || districts.length === 0} onChange={event => changeDistrict(event.currentTarget.value)}>
+          <select aria-label="区域" value={districtCode} disabled={comparing || !cityCode || districts.length === 0} onChange={event => changeDistrict(event.currentTarget.value)}>
             <option value="">区域</option>
             {districts.map(item => <option key={item.adcode} value={item.adcode}>{item.name}</option>)}
           </select>
@@ -321,7 +320,7 @@ export function LocationPicker({
 
       <PlaceSearchField
         title="工作地"
-        description="公共交通到这里"
+        description="选择搜索结果中的地点"
         query={workQuery}
         setQuery={setWorkQuery}
         search={workSearch.search}
@@ -337,17 +336,26 @@ export function LocationPicker({
         buttonLabel="搜索工作地"
       />
 
-      {workplace && <section className="neighborhood-recommendations" aria-labelledby="nearby-neighborhoods-title">
-        <div className="recommendation-heading">
-          <strong id="nearby-neighborhoods-title">公司附近的小区</strong>
-          <span>5 公里内</span>
-        </div>
-        <p>按直线距离排序，仅展示小区位置，不含房源或价格。</p>
+      {children}
+      {!workplace && <button type="button" className="start-search" disabled>选择工作地后筛选附近小区</button>}
+      {workplace && <section className="neighborhood-recommendations" aria-label="附近小区">
         {recommendationsLoading && <p className="recommendation-status" role="status">正在查找附近小区…</p>}
         {recommendationsError && <p className="field-message" role="alert">{recommendationsError}</p>}
         {!recommendationsLoading && !recommendationsError && recommendedNeighborhoods.length === 0 && <p className="recommendation-status">暂未找到附近小区，可用下方搜索手动添加。</p>}
+        {recommendedNeighborhoods.length > 0 && <button
+          type="button"
+          aria-label={searchLabel}
+          className="recommendation-run-button"
+          disabled={recommendationsLoading || comparing || nextHomes.length < 2 || nextHomes.length === homes.length}
+          onClick={() => onRecommend(nextHomes)}
+        >
+          {comparing ? "正在按条件筛选…" : searchLabel}{!comparing && !homes.length && ` · 5 公里内首批 ${newCount} 个`}
+        </button>}
+      </section>}
+      <details className="manual-homes">
+        <summary>手动选小区{homes.length ? ` · 已选 ${homes.length} 个` : ""}</summary>
         {recommendedNeighborhoods.length > 0 && <ul className="recommendation-list">
-          {recommendedNeighborhoods.map((poi, index) => {
+          {recommendedNeighborhoods.slice(0, 5).map((poi, index) => {
             const location = locationFromPoi(poi, selectedCity?.citycode);
             const added = Boolean(location && homes.some(home => home.id === location.id));
             return <li key={poi.id || location?.id || `${poi.name}-${index}`}>
@@ -356,15 +364,6 @@ export function LocationPicker({
             </li>;
           })}
         </ul>}
-        <button
-          type="button"
-          className="recommendation-run-button"
-          disabled={recommendationsLoading || comparing || recommendedHomesForComparison().length < 2}
-          onClick={() => onRecommend(recommendedHomesForComparison())}
-        >
-          {comparing ? "正在按条件筛选…" : "按当前条件筛选附近小区"}
-        </button>
-      </section>}
 
       <PlaceSearchField
         title="候选小区"
@@ -384,7 +383,7 @@ export function LocationPicker({
 
       {homes.length > 0 && <ul className="selected-home-list" aria-label="已选候选小区">
         {homes.map((home, index) => <li key={home.id}>
-          <span className={`mini-letter letter-${["a", "b", "c", "d", "e"][index]}`}>{String.fromCharCode(65 + index)}</span>
+          <span className={`mini-letter letter-${["a", "b", "c", "d", "e"][index % 5]}`}>{index + 1}</span>
           <span className="selected-home-copy"><strong>{home.label}</strong><small>{home.entranceConfirmed ? "入口点已确认" : "POI 点位待确认"}</small></span>
           <span className="selected-home-actions">
             {!home.entranceConfirmed && <button type="button" aria-label={`确认 ${home.label} 的路线起点`} disabled={comparing} onClick={() => onHomesChange(homes.map(item => item.id === home.id ? { ...item, entranceSource: "user", entranceConfirmed: true } : item))}>确认点位</button>}
@@ -393,10 +392,12 @@ export function LocationPicker({
         </li>)}
       </ul>}
       {homes.length > 0 && <p className="location-note">地图点位可能在小区中心，请核对入口位置后再确认。</p>}
-      {error && <p className="field-message field-error" role="alert">{error}</p>}
-      <button type="button" className="analyze-button" disabled={!canCompare || comparing} onClick={onCompare}>
+
+      <button type="button" className="analyze-button" disabled={!canCompare || comparing} onClick={() => onCompare()}>
         {comparing ? "正在计算路线…" : "开始对比"}
       </button>
+      </details>
+      {error && <p className="field-message field-error" role="alert">{error}</p>}
     </section>
   );
 }
@@ -444,19 +445,19 @@ function PlaceSearchField({
       {selected ? (
         <div className="selected-place">
           <span className="selected-place-copy"><strong>{selected.label}</strong><small>{selected.entranceConfirmed ? "路线端点已确认" : "POI 点位待确认"}</small></span>
-          {!selected.entranceConfirmed && <button type="button" onClick={onConfirm}>确认点位</button>}
-          <button type="button" aria-label="更换工作地" onClick={() => { onClear?.(); setQuery(""); }}>更换</button>
+          {!selected.entranceConfirmed && <button type="button" disabled={disabled} onClick={onConfirm}>确认点位</button>}
+          <button type="button" disabled={disabled} aria-label="更换工作地" onClick={() => { onClear?.(); setQuery(""); }}>更换</button>
         </div>
       ) : (
         <form className="place-search-row" onSubmit={event => { event.preventDefault(); search(query); }}>
-          <input id={id} value={query} disabled={disabled} placeholder={title === "工作地" ? "公司、园区或地铁站" : "输入小区名称"} onChange={event => setQuery(event.currentTarget.value)} />
+          <input aria-label={title} id={id} value={query} disabled={disabled} placeholder={title === "工作地" ? "公司、园区或地铁站" : "输入小区名称"} onChange={event => setQuery(event.currentTarget.value)} />
           <button type="submit" aria-label={buttonLabel} disabled={disabled || !query.trim() || loading}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>{loading && "搜索中"}</button>
         </form>
       )}
       {error && <p className="field-message" role="alert">{error}</p>}
       {results.length > 0 && <ul className="place-results" aria-label={`${title}搜索结果`}>
         {results.map((poi, index) => <li key={poi.id || `${poi.name}-${index}`}>
-          <button type="button" onClick={() => onSelect(poi)}>
+          <button type="button" disabled={disabled} onClick={() => onSelect(poi)}>
             <strong>{poi.name}</strong>
             <span>{fullAddress(poi)}</span>
           </button>

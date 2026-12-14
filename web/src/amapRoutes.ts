@@ -8,7 +8,7 @@ import {
   type AMapTransitResult,
   type AMapWalkingResult,
 } from "./amap";
-import type { Evidence, LocationRef } from "./types";
+import { places, type Category, type Facility, type Evidence, type LocationRef } from "./types";
 
 function coordinate(point: AMapPoint | string | undefined): [number, number] | null {
   if (typeof point === "string") {
@@ -39,7 +39,15 @@ function asPoint(sdk: AMapSdk, location: LocationRef) {
   return new sdk.LngLat(location.lng, location.lat);
 }
 
-function searchParks(sdk: AMapSdk, home: LocationRef): Promise<LocationRef[]> {
+function withDeadline<T>(request: Promise<T>): Promise<T> {
+  let timeout: number;
+  const deadline = new Promise<never>((_, reject) => {
+    timeout = window.setTimeout(() => reject(new Error("高德查询超时")), 15000);
+  });
+  return Promise.race([request, deadline]).finally(() => window.clearTimeout(timeout));
+}
+
+function searchNearby(sdk: AMapSdk, home: LocationRef, category: Facility): Promise<LocationRef[]> {
   return new Promise((resolve, reject) => {
     const searcher = new sdk.PlaceSearch({
       city: home.cityCode || undefined,
@@ -47,12 +55,13 @@ function searchParks(sdk: AMapSdk, home: LocationRef): Promise<LocationRef[]> {
       pageSize: 10,
       extensions: "all",
     });
-    searcher.searchNearBy("公园", asPoint(sdk, home), 5000, (status, result) => {
+    searcher.searchNearBy(places[category], asPoint(sdk, home), 5000, (status, result) => {
+      if (status === "no_data") return resolve([]);
       if (status !== "complete") {
-        reject(new Error("公园地点搜索失败"));
+        reject(new Error("周边地点搜索失败"));
         return;
       }
-      const parks = (result.poiList?.pois ?? result.pois ?? [])
+      const candidates = (result.poiList?.pois ?? result.pois ?? [])
         .map((poi: AMapPoi) => {
           const entrance = coordinate(poi.entr_location);
           return { poi, point: entrance ?? coordinate(poi.location), hasEntrance: entrance !== null };
@@ -63,8 +72,8 @@ function searchParks(sdk: AMapSdk, home: LocationRef): Promise<LocationRef[]> {
             Math.hypot((point[0] - home.lng!) * Math.cos((home.lat! * Math.PI) / 180), point[1] - home.lat!);
           return distance(left.point) - distance(right.point);
         });
-      resolve(parks.slice(0, 3).flatMap(({ poi, point, hasEntrance }) => poi.name ? [{
-        id: poi.id || `${home.id}-near-park-${point[0]}-${point[1]}`,
+      resolve(candidates.slice(0, 3).flatMap(({ poi, point, hasEntrance }) => poi.name ? [{
+        id: poi.id || `${home.id}-near-${category}-${point[0]}-${point[1]}`,
         label: poi.name,
         cityCode: poi.citycode || home.cityCode,
         lng: point[0],
@@ -76,6 +85,12 @@ function searchParks(sdk: AMapSdk, home: LocationRef): Promise<LocationRef[]> {
   });
 }
 
+function nonnegative(value: unknown): number | null {
+  if (typeof value !== "number" && typeof value !== "string") return null;
+  const number = Number(value);
+  return String(value).trim() && Number.isFinite(number) && number >= 0 ? Math.round(number) : null;
+}
+
 function transitSteps(plan: AMapTransitPlan): string[] {
   const steps: string[] = [];
   for (const segment of plan.segments ?? []) {
@@ -83,14 +98,16 @@ function transitSteps(plan: AMapTransitPlan): string[] {
       .map(step => step.instruction)
       .filter((item): item is string => Boolean(item));
     const lines = (segment.transit?.lines ?? [])
-      .map(line => line.name)
+      .map(line => [line.name, line.geton?.name && line.geton.name + "上车",
+        line.via_num != null && `途经 ${line.via_num} 站`, line.getoff?.name && line.getoff.name + "下车"].filter(Boolean).join(" · "))
       .filter((item): item is string => Boolean(item));
-    steps.push(...walkInstructions, ...lines);
+    if (segment.instruction) steps.push(segment.instruction);
+    else steps.push(...walkInstructions, ...lines);
   }
   return steps;
 }
 
-function evidenceBase(home: LocationRef, destination: LocationRef, category: "commute" | "park"): Partial<Evidence> {
+function evidenceBase(home: LocationRef, destination: LocationRef, category: Category): Partial<Evidence> {
   return {
     id: `${home.id}-${category}`.slice(0, 100),
     homeId: home.id,
@@ -113,21 +130,21 @@ async function commuteEvidence(sdk: AMapSdk, home: LocationRef, workplace: Locat
       hideMarkers: true,
       autoFitView: false,
     });
-    const result = await new Promise<AMapTransitResult>((resolve, reject) => {
+    const result = await withDeadline(new Promise<AMapTransitResult>((resolve, reject) => {
       transfer.search(asPoint(sdk, home), asPoint(sdk, workplace), (status, response) => {
         if (status === "complete" && typeof response !== "string" && "plans" in response) resolve(response);
         else reject(new Error("公交路线不可用"));
       });
-    });
+    }));
     const plan = result.plans?.[0];
-    const duration = Number(plan?.time);
-    if (!plan || !Number.isFinite(duration)) throw new Error("公交路线没有返回时长");
+    const duration = nonnegative(plan?.time);
+    if (!plan || duration === null) throw new Error("公交路线没有返回时长");
     return {
       ...base,
       durationSec: Math.round(duration),
-      distanceM: Number.isFinite(Number(plan.distance)) ? Math.round(Number(plan.distance)) : null,
-      walkingM: Number.isFinite(Number(plan.walking_distance)) ? Math.round(Number(plan.walking_distance)) : null,
-      transfers: Math.max(0, (plan.segments ?? []).filter(segment => (segment.transit?.lines?.length ?? 0) > 0).length - 1),
+      distanceM: nonnegative(plan.distance),
+      walkingM: nonnegative(plan.walking_distance),
+      transfers: plan.segments?.length ? Math.max(0, plan.segments.filter(segment => (segment.transit?.lines?.length ?? 0) > 0).length - 1) : null,
       routeSteps: transitSteps(plan),
       routeGeometry: routePath(plan.path),
       errorCode: null,
@@ -146,25 +163,25 @@ async function commuteEvidence(sdk: AMapSdk, home: LocationRef, workplace: Locat
   }
 }
 
-async function walkingEvidence(sdk: AMapSdk, home: LocationRef, park: LocationRef): Promise<Evidence | null> {
-  const base = evidenceBase(home, park, "park");
+async function walkingEvidence(sdk: AMapSdk, home: LocationRef, target: LocationRef, category: Category): Promise<Evidence | null> {
+  const base = { ...evidenceBase(home, target, category), mode: "walking" };
   try {
     const walking = new sdk.Walking({ hideMarkers: true, autoFitView: false });
-    const result = await new Promise<AMapWalkingResult>((resolve, reject) => {
-      walking.search(asPoint(sdk, home), asPoint(sdk, park), (status, response) => {
+    const result = await withDeadline(new Promise<AMapWalkingResult>((resolve, reject) => {
+      walking.search(asPoint(sdk, home), asPoint(sdk, target), (status, response) => {
         if (status === "complete" && typeof response !== "string" && "routes" in response) resolve(response);
         else reject(new Error("步行路线不可用"));
       });
-    });
+    }));
     const route = result.routes?.[0];
-    const duration = Number(route?.time);
-    if (!route || !Number.isFinite(duration)) return null;
+    const duration = nonnegative(route?.time);
+    if (!route || duration === null) return null;
     const path = (route.steps ?? []).flatMap(step => step.path ?? []);
     return {
       ...base,
       durationSec: Math.round(duration),
-      distanceM: Number.isFinite(Number(route.distance)) ? Math.round(Number(route.distance)) : null,
-      walkingM: Number.isFinite(Number(route.distance)) ? Math.round(Number(route.distance)) : null,
+      distanceM: nonnegative(route.distance),
+      walkingM: nonnegative(route.distance),
       transfers: null,
       routeSteps: (route.steps ?? []).map(step => step.instruction).filter((item): item is string => Boolean(item)),
       routeGeometry: routePath(path),
@@ -175,79 +192,79 @@ async function walkingEvidence(sdk: AMapSdk, home: LocationRef, park: LocationRe
   }
 }
 
-async function parkEvidence(sdk: AMapSdk, home: LocationRef): Promise<Evidence> {
-  let parks: LocationRef[];
+async function nearbyEvidence(sdk: AMapSdk, home: LocationRef, category: Facility): Promise<Evidence> {
+  let candidates: LocationRef[] = [];
+  let code = "search_failed";
   try {
-    parks = await searchParks(sdk, home);
+    candidates = await withDeadline(searchNearby(sdk, home, category));
+    code = candidates.length ? "route_unavailable" : "not_found";
+    const routes = await Promise.all(candidates.map(point => walkingEvidence(sdk, home, point, category)));
+    const fastest = routes.filter((route): route is Evidence => route !== null)
+      .sort((a, b) => a.durationSec! - b.durationSec!)[0];
+    if (fastest) return fastest;
   } catch {
-    const unknownPark: LocationRef = {
-      id: `${home.id}-park-unknown`.slice(0, 80),
-      label: "公园搜索暂不可用",
-      cityCode: home.cityCode,
-      lng: null,
-      lat: null,
-      entranceSource: "amap",
-      entranceConfirmed: false,
-    };
-    return {
-      ...evidenceBase(home, unknownPark, "park"),
-      durationSec: null,
-      distanceM: null,
-      walkingM: null,
-      transfers: null,
-      routeSteps: [],
-      routeGeometry: null,
-      errorCode: "park_search_failed",
-    } as Evidence;
+    code = "search_failed";
   }
-
-  if (parks.length === 0) {
-    const unknownPark: LocationRef = {
-      id: `${home.id}-park-unknown`.slice(0, 80),
-      label: "5 公里范围内没有可用公园",
-      cityCode: home.cityCode,
-      lng: null,
-      lat: null,
-      entranceSource: "amap",
-      entranceConfirmed: false,
-    };
-    return {
-      ...evidenceBase(home, unknownPark, "park"),
-      durationSec: null,
-      distanceM: null,
-      walkingM: null,
-      transfers: null,
-      routeSteps: [],
-      routeGeometry: null,
-      errorCode: "park_not_found",
-    } as Evidence;
-  }
-
-  const availableRoutes = (await Promise.all(parks.map(park => walkingEvidence(sdk, home, park))))
-    .filter((item): item is Evidence => item !== null)
-    .sort((left, right) => (left.durationSec ?? Number.POSITIVE_INFINITY) - (right.durationSec ?? Number.POSITIVE_INFINITY));
-  if (availableRoutes.length > 0) return availableRoutes[0];
+  const destination: LocationRef = candidates[0] ?? {
+    id: `${category}-unknown`, label: places[category] + (code === "not_found" ? "未找到" : "查询失败"),
+    cityCode: home.cityCode, lng: null, lat: null, entranceSource: "amap", entranceConfirmed: false,
+  };
   return {
-    ...evidenceBase(home, parks[0], "park"),
-    durationSec: null,
-    distanceM: null,
-    walkingM: null,
-    transfers: null,
-    routeSteps: [],
-    routeGeometry: null,
-    errorCode: "route_unavailable",
+    ...evidenceBase(home, destination, category), durationSec: null, distanceM: null,
+    walkingM: null, transfers: null, routeSteps: [], routeGeometry: null, errorCode: code,
   } as Evidence;
 }
 
 export async function calculateAMapEvidence(
-  homes: LocationRef[],
-  workplace: LocationRef,
+  homes: LocationRef[], workplace: LocationRef, categories: Category[], previous: Evidence[],
+  progress: (message: string) => void, walkToWork = false,
 ): Promise<Evidence[]> {
   const config = await fetchAMapJsApiConfig();
-  if (!config.enabled) throw new Error("高德地图未配置，请先配置 JS API Key 和安全密钥。 ");
+  if (!config.enabled) throw new Error("高德地图未配置，请先配置 JS API Key 和安全密钥。");
   const sdk = await loadAMap(config);
-  return (await Promise.all(homes.map(async home => Promise.all([
-    commuteEvidence(sdk, home, workplace),
-    parkEvidence(sdk, home),
-  ])))).flat();
+  const results = [...previous];
+  const jobs = homes.flatMap(home => categories
+    .filter(category => !previous.some(item => item.homeId === home.id && item.category === category))
+    .map(category => ({ home, category })));
+  const total = jobs.length;
+  let done = 0;
+  const worker = async () => {
+    for (let job = jobs.shift(); job; job = jobs.shift()) {
+      const { home, category } = job;
+      const label = category === "commute" ? "通勤" : places[category];
+      progress(`已完成 ${done} / ${total} 项 · ${home.label} · ${label}`);
+      if (category !== "commute") results.push(await nearbyEvidence(sdk, home, category));
+      else if (!walkToWork) results.push(await commuteEvidence(sdk, home, workplace));
+      else results.push(await walkingEvidence(sdk, home, workplace, "commute") ?? {
+        ...evidenceBase(home, workplace, "commute"), mode: "walking", durationSec: null,
+        distanceM: null, walkingM: null, transfers: null, routeSteps: [], routeGeometry: null,
+        errorCode: "route_unavailable",
+      } as Evidence);
+      done++;
+    }
+  };
+  await Promise.all([worker(), worker()]);
+  return results;
+}
+
+export async function nearbyServices(home: LocationRef) {
+  const sdk = await loadAMap(await fetchAMapJsApiConfig());
+  return Promise.all(["超市", "菜市场", "地铁站", "药房", "餐饮"].map(async name => {
+    try {
+      const items = await withDeadline(new Promise<AMapPoi[]>((resolve, reject) => {
+        const search = new sdk.PlaceSearch({ city: home.cityCode, pageSize: 5 });
+        search.searchNearBy(name, asPoint(sdk, home), 1000, (status, result) => {
+          if (status === "no_data") resolve([]);
+          else if (status === "complete") resolve(result.poiList?.pois ?? result.pois ?? []);
+          else reject(new Error());
+        });
+      }));
+      const results = items.filter(item => item.name).map(item => ({
+        name: item.name!, distance: nonnegative(item.distance),
+      })).sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity)).slice(0, 2);
+      return { name, results, failed: false };
+    } catch {
+      return { name, results: [], failed: true };
+    }
+  }));
 }

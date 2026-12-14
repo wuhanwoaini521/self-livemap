@@ -9,6 +9,7 @@ export type AMapStatus = "checking" | "not-configured" | "loading" | "ready" | "
 
 interface Props {
   scene: MapScene;
+  onPick: (id: string) => void;
   onStatusChange: (status: AMapStatus) => void;
 }
 
@@ -45,20 +46,39 @@ function markerClass(marker: MapSceneMarker): string {
   return `amap-location-pin amap-location-pin-candidate-${(marker.candidateIndex ?? 0) % CANDIDATE_COLORS.length}`;
 }
 
-function createMarker(sdk: AMapSdk, marker: MapSceneMarker, coordinate: AMapCoordinate) {
-  const content = document.createElement("div");
+function createMarker(sdk: AMapSdk, marker: MapSceneMarker, coordinate: AMapCoordinate, pick: Props["onPick"]) {
+  const selectable = marker.active !== undefined && !!marker.homeId;
+  const content = document.createElement(selectable ? "button" : "div");
   content.className = markerClass(marker);
   content.textContent = markerText(marker);
   content.setAttribute("aria-label", marker.location.label);
+  if (selectable) {
+    const time = marker.seconds == null ? "待查" : Math.ceil(marker.seconds / 60) + "分";
+    content.className = "time-pin" + (marker.active ? " is-current" : "");
+    content.textContent += " · " + time;
+    content.setAttribute("aria-pressed", String(marker.active));
+    content.setAttribute("aria-label", marker.location.label + " " + time);
+    content.onclick = event => {
+      event.stopPropagation();
+      pick(marker.homeId!);
+    };
+    if (marker.active) {
+      const name = document.createElement("span");
+      name.className = "pin-name";
+      name.textContent = marker.location.label;
+      content.append(name);
+    }
+  }
   return new sdk.Marker({
     position: coordinate,
+    zIndex: marker.active ? 220 : marker.kind === "destination" ? 180 : 100,
     content,
     anchor: "bottom-center",
     title: marker.location.label,
   });
 }
 
-function createOverlays(sdk: AMapSdk, scene: MapScene) {
+function createOverlays(sdk: AMapSdk, scene: MapScene, pick: Props["onPick"]) {
   const overlays = [];
   const fitOverlays = [];
   const confirmedMarkers = scene.markers.filter(marker => mapCoordinate(marker.location));
@@ -66,7 +86,7 @@ function createOverlays(sdk: AMapSdk, scene: MapScene) {
   for (const marker of confirmedMarkers) {
     const coordinate = mapCoordinate(marker.location);
     if (!coordinate) continue;
-    const overlay = createMarker(sdk, marker, coordinate);
+    const overlay = createMarker(sdk, marker, coordinate, pick);
     overlays.push(overlay);
     fitOverlays.push(overlay);
   }
@@ -146,7 +166,9 @@ function MapNotice({ status, hasMarkers, hasRoutes, hasRouteEvidence }: { status
   );
 }
 
-export function AmapCanvas({ scene, onStatusChange }: Props) {
+export function AmapCanvas({ scene, onStatusChange, onPick }: Props) {
+  const pick = useRef(onPick);
+  useEffect(() => { pick.current = onPick; }, [onPick]);
   const hostRef = useRef<HTMLDivElement>(null);
   const [mapState, setMapState] = useState<AMapInstanceState | null>(null);
   const [status, setStatus] = useState<AMapStatus>("checking");
@@ -201,11 +223,11 @@ export function AmapCanvas({ scene, onStatusChange }: Props) {
 
   useEffect(() => {
     if (!mapState) return;
-    const { overlays, fitOverlays } = createOverlays(mapState.sdk, scene);
+    const { overlays, fitOverlays } = createOverlays(mapState.sdk, scene, id => pick.current(id));
     mapState.map.clearMap();
     if (overlays.length > 0) mapState.map.add(overlays);
     if (fitOverlays.length > 0) {
-      mapState.map.setFitView(fitOverlays, false, [72, 56, 112, 56], 16);
+      mapState.map.setFitView(fitOverlays, false, [72, 52, 45, 52], 16);
     }
   }, [mapState, scene]);
 

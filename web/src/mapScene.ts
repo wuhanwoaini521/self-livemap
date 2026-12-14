@@ -35,6 +35,8 @@ export interface MapSceneMarker {
   kind: "home" | "destination";
   homeId: string | null;
   candidateIndex: number | null;
+  active?: boolean;
+  seconds?: number | null;
 }
 
 export interface MapScene {
@@ -64,9 +66,18 @@ export function buildMapScene(
     });
     if (workplace) markers.set(workplace.id, { location: workplace, kind: "destination", homeId: null, candidateIndex: null });
   }
+  if (comparison && selection.home !== "all") {
+    comparison.homes.forEach((home, candidateIndex) => {
+      const item = comparison.evidence.find(entry => entry.homeId === home.homeId && entry.category === selection.category);
+      if (item) markers.set(item.origin.id, {
+        location: item.origin, kind: "home", homeId: item.homeId, candidateIndex,
+        active: item.homeId === selection.home, seconds: item.durationSec,
+      });
+    });
+  }
   const routes: MapRoute[] = evidence.map(item => {
     const candidateIndex = Math.max(0, comparison?.homes.findIndex(home => home.homeId === item.homeId) ?? 0);
-    markers.set(item.origin.id, { location: item.origin, kind: "home", homeId: item.homeId, candidateIndex });
+    if (!markers.has(item.origin.id)) markers.set(item.origin.id, { location: item.origin, kind: "home", homeId: item.homeId, candidateIndex });
     markers.set(item.destination.id, { location: item.destination, kind: "destination", homeId: null, candidateIndex: null });
     return {
       id: item.id, homeId: item.homeId, label: `房源 ${candidateLabel(candidateIndex)}`,

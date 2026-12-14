@@ -1,4 +1,6 @@
-export type Category = "commute" | "park";
+export const places = { park: "公园", supermarket: "超市", market: "菜市场", subway: "地铁站" };
+export type Facility = keyof typeof places;
+export type Category = "commute" | Facility;
 export type VerdictStatus = "pass" | "fail" | "unknown" | "not_required";
 export type HomeStatus =
   | "meets_requirements"

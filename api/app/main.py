@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 import os
+from datetime import date
+from pathlib import Path
+
+from pydantic import Field, TypeAdapter, ValidationError
 
 from fastapi import FastAPI, HTTPException, Request
 
@@ -8,6 +12,7 @@ from app.amap import js_api_config, proxy_jsapi_log, proxy_jsapi_service, proxy_
 from app.demo import build_demo_evidence
 from app.rules import evaluate_comparison
 from app.schemas import (
+    ApiModel,
     CompareRequest,
     ComparisonResponse,
     EvaluateRequest,
@@ -78,3 +83,30 @@ def evaluate(request: EvaluateRequest) -> ComparisonResponse:
         request.evidence,
         request.requirements,
     )
+
+
+class ReviewQuery(ApiModel):
+    home_id: str = Field(min_length=1, max_length=80)
+
+
+class ReviewSummary(ApiModel):
+    source: str = Field(min_length=1, max_length=150)
+    updated_at: date
+    count: int = Field(gt=0)
+    summary: str = Field(min_length=1, max_length=1500)
+    highlights: list[str] = Field(default_factory=list, max_length=8)
+    concerns: list[str] = Field(default_factory=list, max_length=8)
+
+
+@app.post("/api/v1/reviews")
+def reviews(query: ReviewQuery) -> ReviewSummary | None:
+    filename = os.getenv("AUTHORIZED_REVIEWS_FILE")
+    if not filename:
+        return None
+    try:
+        records = TypeAdapter(dict[str, ReviewSummary]).validate_json(
+            Path(filename).read_bytes()
+        )
+    except (OSError, ValidationError):
+        raise HTTPException(status_code=503, detail="评价来源暂不可用") from None
+    return records.get(query.home_id)

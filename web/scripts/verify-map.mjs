@@ -5,7 +5,7 @@ const location = id => ({ id, label: id, lng: null, lat: null });
 const evidence = ["home-a", "home-b"].flatMap(homeId => ["commute", "park"].map(category => ({
   id: `${homeId}-${category}`, homeId, category, origin: location(homeId), destination: location(category), durationSec: null,
 })));
-const comparison = { evidence };
+const comparison = { evidence, homes: ["home-a", "home-b"].map(homeId => ({ homeId })) };
 const requirements = [{ category: "commute" }, { category: "park" }];
 const selection = { category: "commute", home: "all", routesVisible: true, rangeVisible: true, radiusM: 1000, selectedRouteId: "home-a-commute" };
 const scene = buildMapScene(comparison, selection, requirements);
