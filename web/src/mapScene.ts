@@ -27,7 +27,7 @@ export interface MapRoute {
   origin: LocationRef;
   destination: LocationRef;
   path: [number, number][] | null;
-  evidence: Evidence;
+  evidence: Pick<Evidence, "source">;
 }
 
 export interface MapSceneMarker {
@@ -98,5 +98,23 @@ export function buildMapScene(
     })) : [],
     requirement: requirements.find(item => item.category === selection.category)!,
     selectedRoute: routes.find(item => item.selected) ?? null,
+  };
+}
+
+export function localScene(
+  scene: MapScene, home: LocationRef, destination: LocationRef,
+  path: MapRoute["path"], visible: boolean,
+): MapScene {
+  const route: MapRoute = {
+    id: "nearby-" + destination.id, homeId: home.id, origin: home, destination, path,
+    label: destination.label, color: "#17654f", lineStyle: "solid", selected: true, evidence: { source: "amap" },
+  };
+  return {
+    ...scene,
+    markers: [
+      { location: home, kind: "home", homeId: home.id, candidateIndex: null },
+      { location: destination, kind: "destination", homeId: null, candidateIndex: null },
+    ],
+    routes: visible && path ? [route] : [], routeOptions: [route], selectedRoute: route,
   };
 }

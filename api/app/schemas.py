@@ -96,20 +96,26 @@ class CompareRequest(ApiModel):
     home_ids: list[str] = Field(min_length=2, max_length=5)
     requirements: list[Requirement] = Field(min_length=2, max_length=2)
 
+    def required_categories(self) -> set[Category]:
+        return {Category.COMMUTE, Category.PARK}
+
     @model_validator(mode="after")
     def validate_comparison(self) -> CompareRequest:
         if len(set(self.home_ids)) != len(self.home_ids):
             raise ValueError("homeIds must contain different homes")
         categories = [item.category for item in self.requirements]
-        if not {Category.COMMUTE, Category.PARK}.issubset(categories) or len(set(categories)) != len(categories):
-            raise ValueError("requirements must include commute and park exactly once")
+        if not self.required_categories().issubset(categories) or len(set(categories)) != len(categories):
+            raise ValueError("missing required category or duplicate category")
         return self
 
 
 class EvaluateRequest(CompareRequest):
     home_ids: list[str] = Field(min_length=2, max_length=20)
-    requirements: list[Requirement] = Field(min_length=2, max_length=5)
+    requirements: list[Requirement] = Field(min_length=1, max_length=5)
     evidence: list[Evidence] = Field(min_length=1, max_length=100)
+
+    def required_categories(self) -> set[Category]:
+        return {Category.COMMUTE}
 
 
 class Verdict(ApiModel):

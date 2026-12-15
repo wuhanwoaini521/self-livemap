@@ -47,6 +47,22 @@ function withDeadline<T>(request: Promise<T>): Promise<T> {
   return Promise.race([request, deadline]).finally(() => window.clearTimeout(timeout));
 }
 
+// Limit request starts separately from in-flight work, including across rapid home switches.
+function pace(interval: number) {
+  let last = -Infinity;
+  let queue = Promise.resolve();
+  return () => {
+    queue = queue.then(async () => {
+      const delay = interval - (performance.now() - last);
+      if (delay > 0) await new Promise(resolve => window.setTimeout(resolve, delay));
+      last = performance.now();
+    });
+    return queue;
+  };
+}
+const waitForPlace = pace(420);
+const waitForWalk = pace(550);
+
 function searchNearby(sdk: AMapSdk, home: LocationRef, category: Facility): Promise<LocationRef[]> {
   return new Promise((resolve, reject) => {
     const searcher = new sdk.PlaceSearch({
@@ -165,7 +181,15 @@ async function commuteEvidence(sdk: AMapSdk, home: LocationRef, workplace: Locat
 
 async function walkingEvidence(sdk: AMapSdk, home: LocationRef, target: LocationRef, category: Category): Promise<Evidence | null> {
   const base = { ...evidenceBase(home, target, category), mode: "walking" };
+  const path = await walkBetween(sdk, home, target);
+  return path ? { ...base, ...path } as Evidence : null;
+}
+
+export type Walk = Pick<Evidence, "durationSec" | "distanceM" | "routeSteps" | "routeGeometry">;
+
+async function walkBetween(sdk: AMapSdk, home: LocationRef, target: LocationRef) {
   try {
+    await waitForWalk();
     const walking = new sdk.Walking({ hideMarkers: true, autoFitView: false });
     const result = await withDeadline(new Promise<AMapWalkingResult>((resolve, reject) => {
       walking.search(asPoint(sdk, home), asPoint(sdk, target), (status, response) => {
@@ -178,7 +202,6 @@ async function walkingEvidence(sdk: AMapSdk, home: LocationRef, target: Location
     if (!route || duration === null) return null;
     const path = (route.steps ?? []).flatMap(step => step.path ?? []);
     return {
-      ...base,
       durationSec: Math.round(duration),
       distanceM: nonnegative(route.distance),
       walkingM: nonnegative(route.distance),
@@ -186,7 +209,7 @@ async function walkingEvidence(sdk: AMapSdk, home: LocationRef, target: Location
       routeSteps: (route.steps ?? []).map(step => step.instruction).filter((item): item is string => Boolean(item)),
       routeGeometry: routePath(path),
       errorCode: null,
-    } as Evidence;
+    };
   } catch {
     return null;
   }
@@ -196,6 +219,7 @@ async function nearbyEvidence(sdk: AMapSdk, home: LocationRef, category: Facilit
   let candidates: LocationRef[] = [];
   let code = "search_failed";
   try {
+    await waitForPlace();
     candidates = await withDeadline(searchNearby(sdk, home, category));
     code = candidates.length ? "route_unavailable" : "not_found";
     const routes = await Promise.all(candidates.map(point => walkingEvidence(sdk, home, point, category)));
@@ -217,7 +241,7 @@ async function nearbyEvidence(sdk: AMapSdk, home: LocationRef, category: Facilit
 
 export async function calculateAMapEvidence(
   homes: LocationRef[], workplace: LocationRef, categories: Category[], previous: Evidence[],
-  progress: (message: string) => void, walkToWork = false,
+  progress: (message: string) => void, walkToWork = true,
 ): Promise<Evidence[]> {
   const config = await fetchAMapJsApiConfig();
   if (!config.enabled) throw new Error("高德地图未配置，请先配置 JS API Key 和安全密钥。");
@@ -247,24 +271,107 @@ export async function calculateAMapEvidence(
   return results;
 }
 
-export async function nearbyServices(home: LocationRef) {
-  const sdk = await loadAMap(await fetchAMapJsApiConfig());
-  return Promise.all(["超市", "菜市场", "地铁站", "药房", "餐饮"].map(async name => {
-    try {
-      const items = await withDeadline(new Promise<AMapPoi[]>((resolve, reject) => {
-        const search = new sdk.PlaceSearch({ city: home.cityCode, pageSize: 5 });
-        search.searchNearBy(name, asPoint(sdk, home), 1000, (status, result) => {
-          if (status === "no_data") resolve([]);
-          else if (status === "complete") resolve(result.poiList?.pois ?? result.pois ?? []);
-          else reject(new Error());
-        });
-      }));
-      const results = items.filter(item => item.name).map(item => ({
-        name: item.name!, distance: nonnegative(item.distance),
-      })).sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity)).slice(0, 2);
-      return { name, results, failed: false };
-    } catch {
-      return { name, results: [], failed: true };
-    }
+export async function planLocalWalk(home: LocationRef, target: LocationRef): Promise<Walk | null> {
+  return walkBetween(await loadAMap(await fetchAMapJsApiConfig()), home, target);
+}
+
+export const serviceTypes = [
+  { name: "超市", group: "吃饭买菜", code: "060400" },
+  { name: "菜市场", group: "吃饭买菜", code: "060700" },
+  { name: "餐饮", group: "吃饭买菜", code: "050100|050200|050300|050400|050500" },
+  { name: "地铁站", group: "公共交通", code: "150500" },
+  { name: "公交站", group: "公共交通", code: "150700" },
+  { name: "药房", group: "就医购药", code: "090600" },
+  { name: "医院", group: "就医购药", code: "090100|090200|090300" },
+  { name: "公园", group: "运动休闲", code: "110101" },
+  { name: "健身房", group: "运动休闲", code: "080111" },
+] as const;
+
+export type ServiceType = typeof serviceTypes[number];
+export interface ServicePlace {
+  location: LocationRef;
+  distance: number | null;
+  address: string;
+}
+export interface ServiceResult {
+  type: ServiceType;
+  results: ServicePlace[];
+  failed: boolean;
+}
+
+async function searchService(sdk: AMapSdk, home: LocationRef, type: ServiceType): Promise<ServicePlace[]> {
+  const pois = await withDeadline(new Promise<AMapPoi[]>((resolve, reject) => {
+    const search = new sdk.PlaceSearch({ city: home.cityCode || undefined, pageSize: 15,
+      type: type.code, extensions: "all" });
+    search.searchNearBy(type.name === "餐饮" ? "餐厅" : type.name, asPoint(sdk, home), 1000, (status, result) => {
+      if (status === "no_data") resolve([]);
+      else if (status === "complete") resolve(result.poiList?.pois ?? result.pois ?? []);
+      else reject(new Error("周边搜索失败"));
+    });
   }));
+  const unique = new Map<string, ServicePlace>();
+  for (const poi of pois) {
+    const entrance = coordinate(poi.entr_location);
+    const point = entrance ?? coordinate(poi.location);
+    const distance = nonnegative(poi.distance);
+    if (!point || !poi.name || poi.id === home.id || (distance !== null && distance > 1000)) continue;
+    if (type.name === "餐饮" && /咖啡厅|茶艺馆|冷饮店|甜品店|糕饼店|酒吧|饮品店/.test(poi.type ?? "")) continue;
+    if (type.name === "超市" && /个护|个人用品|美妆|化妆品|美容美发|屈臣氏|万宁药房|母婴|烟酒专卖/.test(
+      [poi.name, poi.type].join(" "),
+    )) continue;
+    const id = poi.id || [poi.name, ...point].join("-");
+    // Opposite platforms often have separate POI IDs. Keep the closest one for each stop.
+    const key = type.name === "公交站" ? poi.name : id;
+    const existing = unique.get(key);
+    if (existing && (existing.distance ?? Infinity) <= (distance ?? Infinity)) continue;
+    unique.set(key, {
+      location: { id, label: poi.name, cityCode: poi.citycode || home.cityCode,
+        lng: point[0], lat: point[1], entranceSource: "amap", entranceConfirmed: !!entrance },
+      distance, address: Array.isArray(poi.address) ? poi.address.join(" ") : poi.address ?? "",
+    });
+  }
+  return [...unique.values()].sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity)).slice(0, 3);
+}
+
+export class NeighborhoodSession {
+  readonly results = new Map<ServiceType, ServiceResult>();
+  readonly pending = new Map<ServiceType, Promise<ServiceResult>>();
+  readonly walks = new Map<string, Walk>();
+  readonly walking = new Map<string, Promise<Walk | null>>();
+}
+
+export async function nearbyServices(home: LocationRef, session: NeighborhoodSession, signal: AbortSignal,
+  receive: (result: ServiceResult) => void) {
+  // Finish already-issued requests in their original home's session, even after a tab switch.
+  const queue = serviceTypes.filter(type => !session.results.has(type) && !session.pending.has(type));
+  for (const task of session.pending.values()) void task.then(receive);
+  if (!queue.length) return;
+  let sdk: AMapSdk;
+  try {
+    sdk = await loadAMap(await fetchAMapJsApiConfig(signal));
+  } catch {
+    if (!signal.aborted) for (const type of queue) {
+      const result = { type, results: [], failed: true };
+      session.results.set(type, result);
+      receive(result);
+    }
+    return;
+  }
+  async function worker() {
+    while (!signal.aborted) {
+      const type = queue.shift();
+      if (!type) return;
+      await waitForPlace();
+      if (signal.aborted) return;
+      const task = searchService(sdk, home, type)
+        .then(results => ({ type, results, failed: false }))
+        .catch(() => ({ type, results: [], failed: true }));
+      session.pending.set(type, task);
+      const result = await task;
+      session.results.set(type, result);
+      session.pending.delete(type);
+      receive(result);
+    }
+  }
+  await Promise.all([worker(), worker()]);
 }

@@ -38,7 +38,7 @@ function mapCoordinate(location: LocationRef): AMapCoordinate | null {
 
 function markerText(marker: MapSceneMarker): string {
   if (marker.kind === "destination") return "终";
-  return candidateLabel(marker.candidateIndex ?? 0);
+  return marker.candidateIndex === null ? "起" : candidateLabel(marker.candidateIndex);
 }
 
 function markerClass(marker: MapSceneMarker): string {

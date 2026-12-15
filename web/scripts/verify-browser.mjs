@@ -67,39 +67,56 @@ try {
   const mapConfig = await mapConfigResponse.json();
 
   if (mapConfig.enabled) {
-    await selectAreaOption('select[aria-label="省份"]', "北京市");
-    await selectAreaOption('select[aria-label="城市"]', "北京市");
-    await selectAreaOption('select[aria-label="区域"]', "朝阳");
-    await searchAndSelect("工作地", "搜索工作地", "望京SOHO", "望京");
+    await selectAreaOption('select[aria-label="省份"]', "辽宁省");
+    await selectAreaOption('select[aria-label="城市"]', "大连市");
+    await selectAreaOption('select[aria-label="区域"]', "甘井子区");
+    await searchAndSelect("工作地", "搜索工作地", "大连海事大学", "大连海事大学");
+    assert.equal(await page.getByRole("button", { name: "步行", exact: true }).getAttribute("aria-pressed"), "true");
+    assert.equal(await page.locator(".limit-control").count(), 1);
     await page.locator(".recommendation-run-button").waitFor({ timeout: 30000 });
     assert.ok(await page.locator(".recommendation-list li").count() >= 2, "workplace selection should recommend nearby community POIs");
     await page.getByRole("button", { name: "按当前条件筛选附近小区" }).click();
     await page.locator(".home-info").waitFor({ timeout: 60000 });
-    await page.getByRole("button", { name: "查 1 公里生活圈" }).click();
-    await page.locator(".service-row").first().waitFor();
-    console.log("Nearby categories with results", await page.locator(".service-row").filter({hasNotText:/查询失败|未找到/}).count());
+    await page.locator('.life-panel[aria-busy="false"]').waitFor({ timeout: 85000 });
+    console.log("Nearby groups with results", await page.locator(".life-groups button:enabled").count());
+    for (const width of [756, 390, 320, 1280]) {
+      await page.setViewportSize({ width, height: 800 });
+      const overview = page.locator(".home-overview");
+      assert.equal(await overview.evaluate(node => node.scrollWidth > node.clientWidth), false);
+      await overview.screenshot({ path: join(artifactsDir, `nearby-${width}.png`) });
+    }
     assert.ok(apiRequests.evaluate >= 1, "route results should be evaluated by the existing API rules");
     assert.ok(await page.locator(".selected-home-list li").count() >= 2);
     assert.ok(await page.locator(".home-comparison-card").count() >= 1, "show the first nonempty result group");
     await page.getByTestId("recommendation-summary").waitFor();
 
+    const nearby = page.locator(".life-groups button:enabled").first();
+    await nearby.click();
+    const place = page.locator(".service-row").first();
+    const name = await place.locator("strong").innerText();
+    await place.click();
+    await page.waitForFunction(() => document.querySelector(".life-trip p")?.textContent.includes("路程"));
+    assert.ok((await page.locator("#map-heading").innerText()).includes(name));
+    await page.getByRole("button", { name: "返回筛选路线", exact: true }).click();
+    await nearby.click();
+
     const evaluateBeforeFilterChange = apiRequests.evaluate;
     const selectedBefore = await page.locator(".selected-home-list li").count();
     const filterEvaluation = page.waitForResponse(response => response.url().endsWith("/api/v1/evaluate") && response.request().method() === "POST");
-    await page.getByRole("switch", { name: "将公园步行设为必须条件" }).click();
+    await page.getByRole("switch", { name: "将通勤设为必须条件" }).click();
     const evaluation = await filterEvaluation;
     assert.ok(apiRequests.evaluate > evaluateBeforeFilterChange, "changing a filter should reevaluate stored route evidence");
     assert.equal((await evaluation.json()).homes.length, selectedBefore, "reevaluate all candidates across groups");
 
     await page.getByRole("button", { name: "恢复默认条件" }).click();
-    await page.getByRole("button", { name: "公园步行" }).click();
+    await page.getByRole("button", { name: "步行上班" }).click();
     const steps = page.locator(".route-detail summary");
     if (await steps.count()) {
       await steps.click();
       assert.equal(await page.locator(".route-detail").evaluate(node => node.open), true);
       await steps.click();
     } else await page.locator(".route-warning").waitFor();
-    await page.getByRole("button", { name: "上班通勤" }).click();
+
     await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
   } else {
     assert.equal(await page.locator(".home-comparison-card, .evidence-card, .map-route-option").count(), 0, "unconfigured state should avoid demo calculations");

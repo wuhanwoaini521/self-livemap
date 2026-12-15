@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { places, type Facility } from "./types";
 import { reevaluateComparison } from "./api";
-import { calculateAMapEvidence, nearbyServices } from "./amapRoutes";
+import { homeKey, Neighborhood, type LocalTrip } from "./Neighborhood";
+import { calculateAMapEvidence, type NeighborhoodSession } from "./amapRoutes";
 import { LocationPicker } from "./LocationPicker";
 import { MapWorkspace } from "./MapWorkspace";
 import { candidateLabel, CANDIDATE_COLORS, type MapSelection } from "./mapScene";
@@ -17,7 +18,6 @@ import type {
 
 const INITIAL_REQUIREMENTS: Requirement[] = [
   { id: "commute-limit", category: "commute", metric: "durationSec", maxValue: 40 * 60, required: true },
-  { id: "park-limit", category: "park", metric: "durationSec", maxValue: 15 * 60, required: false },
 ];
 
 const icons = {
@@ -81,11 +81,11 @@ function evaluationKey(homeIds: string[], requirements: Requirement[]): string {
   return JSON.stringify({ homeIds, requirements });
 }
 
-const extras: Facility[] = ["supermarket", "market", "subway"];
+const extras: Facility[] = ["park", "supermarket", "market", "subway"];
 
 function defaultRule(category: Category): Requirement {
   return INITIAL_REQUIREMENTS.find(rule => rule.category === category) ??
-    { id: category + "-limit", category, metric: "durationSec", maxValue: 600, required: true };
+    { id: category + "-limit", category, metric: "durationSec", maxValue: category === "park" ? 900 : 600, required: true };
 }
 
 function parsePreferences(text: string) {
@@ -120,7 +120,9 @@ export function App() {
   const [calculating, setCalculating] = useState(false);
   const [evaluating, setEvaluating] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [walking, setWalking] = useState(false);
+  const [sessions] = useState(() => new Map<string, NeighborhoodSession>());
+  const [trip, setTrip] = useState<LocalTrip | null>(null);
+  const [walking, setWalking] = useState(true);
   const [mapSelection, setMapSelection] = useState<MapSelection>({
     category: "commute", home: "all", routesVisible: true, rangeVisible: false, radiusM: 1000, selectedRouteId: null,
   });
@@ -147,11 +149,14 @@ export function App() {
       lastEvaluatedKey.current = "";
       return;
     }
+    sessions.clear();
     setHomes([]);
     clearComparison();
   };
 
   const updateHomes = (locations: LocationRef[]) => {
+    const retained = new Set(locations.map(homeKey));
+    for (const key of sessions.keys()) if (!retained.has(key)) sessions.delete(key);
     setHomes(locations);
     if (evidence && locations.length === homes.length && locations.every((home, i) => home.id === homes[i].id)) {
       setEvidence(evidence.map(item => ({ ...item, origin: locations.find(home => home.id === item.homeId)! })));
@@ -187,7 +192,7 @@ export function App() {
     if (!calculating) jumpToResults.current = false;
   }, [calculating, comparison, error]);
 
-  const compare = async (selectedHomes: LocationRef[] = homes, walk = walking) => {
+  const compare = async (selectedHomes: LocationRef[] = homes, walk = walking, rules = requirements) => {
     if (calculating || !workplace || selectedHomes.length < 2 || selectedHomes.length > 20) return;
     setHomes(selectedHomes);
     setProgress("准备规划路线…");
@@ -201,12 +206,12 @@ export function App() {
 
     try {
       const routeEvidence = await calculateAMapEvidence(selectedHomes, workplace,
-        requirements.map(item => item.category), (evidence ?? []).filter(item =>
+        rules.map(item => item.category), (evidence ?? []).filter(item =>
           (item.category !== "commute" || item.mode === (walk ? "walking" : "transit")) &&
-          selectedHomes.some(home => home.id === item.homeId) && requirements.some(rule => rule.category === item.category)
+          selectedHomes.some(home => home.id === item.homeId) && rules.some(rule => rule.category === item.category)
           && (!item.errorCode || selectedHomes.length > homes.length)), setProgress, walk);
       setEvidence(routeEvidence);
-      await runEvaluation(routeEvidence, selectedHomes, requirements);
+      await runEvaluation(routeEvidence, selectedHomes, rules);
     } catch (cause) {
       lastEvaluatedKey.current = "";
       setError(cause instanceof Error ? cause.message : "路线计算失败，请检查高德地图配置后重试。");
@@ -285,6 +290,8 @@ export function App() {
   } : null;
   const current = visible?.homes.find(home => home.homeId === mapSelection.home) ?? visible?.homes[0];
   const location = homes.find(home => home.id === current?.homeId);
+  useEffect(() => { setTrip(null); }, [current?.homeId]);
+  const localTrip = trip && trip.home.id === current?.homeId ? trip : null;
   const selected = visible?.evidence.filter(item => item.homeId === current?.homeId) ?? [];
   const route = selected.find(item => item.category === mapSelection.category);
   const focus = (home: string, category = mapSelection.category) =>
@@ -323,12 +330,12 @@ export function App() {
               <div className="filter-heading">
                 <h2 className="compact-title"><i>02</i>筛选条件</h2>
                 <div className="mode-picker" aria-label="通勤方式">
-                  {[false, true].map(walk => <button key={String(walk)} disabled={calculating || evaluating}
+                  {[true, false].map(walk => <button key={String(walk)} disabled={calculating || evaluating}
                     aria-pressed={walking === walk} onClick={() => changeMode(walk)}>{walk ? "步行" : "公交"}</button>)}
                 </div>
               </div>
               {requirements.map(requirement => <RequirementLimitControl
-                key={requirement.id} requirement={requirement} disabled={calculating}
+                key={requirement.id} walking={walking} requirement={requirement} disabled={calculating}
                 onLimitChange={maxValue => updateRequirement(requirement.category, { maxValue })}
                 onRequiredChange={required => updateRequirement(requirement.category, { required })}
                 onRemove={() => {
@@ -353,8 +360,11 @@ export function App() {
               <button
                 type="button"
                 className="reset-filters"
-                disabled={calculating} onClick={() => {
+                disabled={calculating || evaluating} onClick={() => {
                   setRequirements(INITIAL_REQUIREMENTS);
+                  setTrip(null);
+                  setWalking(true);
+                  if (!walking && evidence) void compare(homes, true, INITIAL_REQUIREMENTS);
                   setPhrase("");
                   setMapSelection(current => ({ ...current, category: "commute", selectedRouteId: null }));
                 }}
@@ -380,7 +390,10 @@ export function App() {
               }}>{item.title} {item.items.length}</button>)}
             </div>}
             {calculating && <div className="comparison-placeholder" role="status">{progress}</div>}
-            {visible && <div className="home-strip" aria-label="选小区查看路线和周边">
+            {visible && <div className="home-overview">
+              <section className="home-choices" aria-label="选小区查看路线和周边">
+                <header>小区<span>{activeRequirement.category === "commute" ? (walking ? "步行通勤" : "公交通勤") : requirementLabel(activeRequirement.category)}</span></header>
+                <div className="home-strip">
               {visible.homes.map((home, index) => {
                 const items = visible.evidence.filter(item => item.homeId === home.homeId);
                 const issue = visible.verdicts.find(item => item.homeId === home.homeId &&
@@ -388,32 +401,40 @@ export function App() {
                 const problem = requirements.find(rule => rule.id === issue?.requirementId);
                 return <button key={home.homeId} className="home-comparison-card" aria-pressed={current?.homeId === home.homeId}
                   style={{ "--candidate-color": CANDIDATE_COLORS[index % CANDIDATE_COLORS.length] } as CSSProperties}
-                  onClick={() => focus(home.homeId, problem?.category ?? mapSelection.category)}>
+                  onClick={() => { setTrip(null); focus(home.homeId, problem?.category ?? mapSelection.category); }}>
                   <span className="candidate-letter">{candidateLabel(index)}</span>
-                  <span className="home-comparison-name"><h3>{home.label}</h3></span>
+                  <span className="home-comparison-name" title={home.label}><h3>{home.label}</h3></span>
                   <span className="route-times">{[activeRequirement, ...requirements.filter(rule => rule !== activeRequirement)].map(rule => {
                     const item = items.find(entry => entry.category === rule.category);
                     const verdict = getVerdict(visible, home.homeId, rule.id);
                     return <span key={rule.id} className={comparisonPending ? "" : "metric-" + verdict?.status}>
-                      {rule === activeRequirement && <Icon name={rule.category} />}
-                      {rule.category === "commute" ? "通勤" : places[rule.category]} <b>{item?.durationSec == null ? "待查" : formatDuration(item.durationSec)}</b>
+                      {rule === activeRequirement && <Icon name={rule.category === "commute" && walking ? "walk" : rule.category} />}
+                      <span className={rule === activeRequirement ? "primary-label" : undefined}>{rule.category === "commute" ? "通勤" : places[rule.category]}</span>
+                      <b>{item?.durationSec == null ? "待查" : formatDuration(item.durationSec)}</b>
                       {!comparisonPending && verdict?.status === "fail" && " · 超时"}
                       {!comparisonPending && verdict?.status === "unknown" && item?.durationSec != null && " · 待确认"}
                     </span>;
                   })}</span>
                 </button>;
               })}
+                </div>
+              </section>
+              {location && <Neighborhood key={homeKey(location)} sessions={sessions} home={location}
+                routes={selected} trip={localTrip} onTrip={setTrip} />}
             </div>}
             {error && <div className="error-banner" role="alert"><span>{error}</span><button onClick={retry}>重试</button></div>}
-            <MapWorkspace comparison={visible} walking={walking}
+            <MapWorkspace trip={localTrip} comparison={visible} walking={walking}
               requirements={requirements}
               selection={{ ...mapSelection, home: current?.homeId ?? "all", selectedRouteId: route?.id ?? null }}
               selectedHomes={homes} workplace={workplace} busy={calculating}
-              onChange={update => setMapSelection(prev => ({ ...prev, ...update }))}
+              onChange={update => {
+                if (update.home || update.category) setTrip(null);
+                setMapSelection(prev => ({ ...prev, ...update }));
+              }}
               heading={current && visible ? candidateLabel(visible.homes.indexOf(current)) + " · " + current.label : "地图与路线"}
             >
               {current && location && visible && <div className="home-info">
-                {route ? <div className="route-panel" key={route.id}>
+                {localTrip ? <button onClick={() => setTrip(null)}>返回小区通勤与筛选路线</button> : route ? <div className="route-panel" key={route.id}>
                   <div className="route-line">
                     <strong><Icon name={route.mode === "walking" ? "walk" : "commute"} />{route.mode === "walking" ? "步行" : "公交"}到{route.destination.label}</strong>
                     <b>{formatDuration(route.durationSec)}</b>
@@ -440,8 +461,6 @@ export function App() {
                     </details>
                   </>}
                 </div> : <p>尚未规划该路线。<button onClick={() => void compare()}>补查路线</button></p>}
-                <Neighborhood key={current.homeId} home={location} routes={selected.filter(item => item.category !== "commute" &&
-                  requirements.some(rule => rule.category === item.category))} onSelect={category => focus(current.homeId, category)} />
                 <CommunityReviews key={"review-" + current.homeId} homeId={current.homeId} />
               </div>}
             </MapWorkspace>
@@ -456,43 +475,6 @@ export function App() {
       </main>
     </div>
   );
-}
-
-function Neighborhood({ home, routes, onSelect }: {
-  home: LocationRef;
-  routes: Evidence[];
-  onSelect: (category: Category) => void;
-}) {
-  const [services, setServices] = useState<Awaited<ReturnType<typeof nearbyServices>>>();
-  const [loading, setLoading] = useState(false);
-  const [failed, setFailed] = useState(false);
-  async function load() {
-    setLoading(true);
-    try {
-      const data = await nearbyServices(home);
-      setServices(data);
-      setFailed(data.some(item => item.failed));
-    } catch {
-      setFailed(true);
-    } finally {
-      setLoading(false);
-    }
-  }
-  return <section className="neighborhood">
-    <div className="route-line"><h3><Icon name="map" />周边配套</h3>
-      {(!services || failed) && <button disabled={loading} onClick={load}>{loading ? "查询中…" : failed ? "重新查询" : "查 1 公里生活圈"}</button>}
-    </div>
-    {routes.map(item => <button className="nearby-route" key={item.id} onClick={() => onSelect(item.category)}>
-      <span>{item.destination.label}</span>
-      <span>{item.durationSec == null ? "路线待核实" : "步行 " + formatDuration(item.durationSec)} ›</span>
-    </button>)}
-    {!services && <p>可查询附近超市、菜市场、地铁站、药房和餐饮。</p>}
-    {failed && <p role="alert">部分配套查询失败，请重试。</p>}
-    {services && <><p>高德周边搜索 · 距小区点位的直线距离</p>
-      {services.map(item => <div key={item.name} className="service-row"><b>{item.name}</b>
-        <span>{item.failed ? "查询失败" : item.results.map(place => place.name +
-          (place.distance == null ? "" : `（${place.distance} 米）`)).join("、") || "范围内未找到"}</span></div>)}</>}
-  </section>;
 }
 
 interface ReviewSummary {
@@ -532,7 +514,8 @@ function CommunityReviews({ homeId }: { homeId: string }) {
   </details>;
 }
 
-function RequirementLimitControl({ requirement, disabled, onLimitChange, onRequiredChange, onRemove }: {
+function RequirementLimitControl({ requirement, walking, disabled, onLimitChange, onRequiredChange, onRemove }: {
+  walking: boolean;
   onRemove: () => void;
   requirement: Requirement;
   disabled: boolean;
@@ -543,7 +526,7 @@ function RequirementLimitControl({ requirement, disabled, onLimitChange, onRequi
   const minutes = requirement.maxValue / 60;
 
   return <div className="limit-control">
-    <label htmlFor={requirement.id}><Icon name={requirement.category} />{label}</label>
+    <label htmlFor={requirement.id}><Icon name={requirement.category === "commute" && walking ? "walk" : requirement.category} />{label}</label>
     <span>≤ <input id={requirement.id} type="number" min="1" max="120" disabled={disabled}
       key={minutes} defaultValue={minutes} onBlur={event => {
         const value = event.currentTarget.valueAsNumber;
@@ -552,7 +535,7 @@ function RequirementLimitControl({ requirement, disabled, onLimitChange, onRequi
       }} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} /> 分钟</span>
     <button role="switch" aria-label={`将${label}设为必须条件`} disabled={disabled} aria-checked={requirement.required}
       onClick={() => onRequiredChange(!requirement.required)}>{requirement.required ? "✓ 必须" : "仅对比"}</button>
-    {requirement.category !== "commute" && requirement.category !== "park" &&
+    {requirement.category !== "commute" &&
       <button disabled={disabled} aria-label={`移除${label}`} onClick={onRemove}>×</button>}
   </div>;
 }

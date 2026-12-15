@@ -5,7 +5,7 @@ import { mkdirSync } from "node:fs";
 mkdirSync("artifacts", { recursive: true });
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-page.setDefaultTimeout(6000);
+page.setDefaultTimeout(30000);
 const errors = [];
 page.on("pageerror", error => errors.push(error.message));
 await page.route("**/api/v1/map-config", route => route.fulfill({
@@ -13,6 +13,7 @@ await page.route("**/api/v1/map-config", route => route.fulfill({
 }));
 await page.addInitScript(() => {
   window.calls = 0;
+  window.nearbyCalls = 0;
   class Empty {}
   class Point {
     constructor(lng, lat) { this.lng = lng; this.lat = lat; }
@@ -34,6 +35,7 @@ await page.addInitScript(() => {
     PlaceSearch: class {
       search(name, done) { done("complete", { pois: [poi(name, 10)] }); }
       searchNearBy(name, point, radius, done) {
+        if (radius === 1000) window.nearbyCalls++;
         const pois = name === "小区" ? Array.from({ length: 8 }, (_, i) => poi("合成小区" + (i + 1), i + 1)) : [poi(name, 12)];
         done("complete", { pois });
       }
@@ -60,8 +62,9 @@ try {
   await page.getByLabel("工作地", { exact: true }).fill("合成公司");
   await button("搜索工作地").click();
   await page.locator(".place-results button").first().click();
+  await button("公交").click();
   await page.locator(".quick-input summary").click();
-  await page.getByLabel("一句话设置条件").fill("通勤40分钟，买菜10分钟，地铁站15分钟，超市10分钟，安静");
+  await page.getByLabel("一句话设置条件").fill("通勤40分钟，公园最好15分钟，买菜10分钟，地铁站15分钟，超市10分钟，安静");
   await ready(/未识别.*安静/);
   await button("应用识别到的条件").click();
   await page.setViewportSize({ width: 750, height: 800 });
@@ -87,9 +90,9 @@ try {
   assert.equal(await calls(), 40);
   await button("地铁站步行").click();
   await page.locator(".route-detail summary").click();
-  await button("查 1 公里生活圈").click();
-  await ready("高德周边搜索 · 距小区点位的直线距离");
-  assert.equal(await page.locator(".service-row").count(), 5);
+  await page.locator('.life-panel[aria-busy="false"]').waitFor();
+  await button(/吃饭买菜/).click();
+  assert.equal(await page.locator(".service-row").count(), 3);
   await page.getByText("社区口碑", { exact: true }).click();
   await ready(/暂无授权住户评价/);
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -116,20 +119,37 @@ try {
   }
   await button("开始对比").click();
   await ready("已分析 2 个小区");
-  assert.equal(await calls(), 44);
+  assert.equal(await calls(), 42);
+  const loaded = page.locator('.life-panel[aria-busy="false"]');
+  const cards = page.locator(".home-comparison-card");
+  await loaded.waitFor();
+  await cards.nth(1).click();
+  await loaded.waitFor();
+  const beforeReturn = await page.evaluate(() => window.nearbyCalls);
+  await cards.first().click();
+  await loaded.waitFor();
+  for (const width of [390, 756, 1280]) {
+    await page.setViewportSize({ width, height: 844 });
+    const left = await page.locator(".home-choices").boundingBox();
+    const right = await loaded.boundingBox();
+    assert.ok(width === 390 ? right.y >= left.y + left.height - 1 : right.x >= left.x + left.width - 1);
+    await page.locator(".home-overview").screenshot({ path: `artifacts/overview-${width}.png` });
+  }
+  assert.equal(await page.evaluate(() => window.nearbyCalls), beforeReturn);
+  await page.setViewportSize({ width: 390, height: 844 });
   await button("＋ 超市").click();
   await button("补查新增配套路线").click();
   await button("符合条件 2").waitFor();
-  assert.equal(await calls(), 46);
+  assert.equal(await calls(), 44);
   await page.waitForFunction(() => {
     const top = document.querySelector(".result-groups")?.getBoundingClientRect().top;
     return top >= -1 && top < 150;
   });
   await page.screenshot({ path: "artifacts/synthetic-mobile.png" });
-  await button("步行").click();
-  await button("步行上班").waitFor();
+  await button("公交").click();
+  await button("上班通勤").waitFor();
   await ready("已分析 2 个小区");
-  assert.equal(await calls(), 48);
+  assert.equal(await calls(), 46);
   assert.deepEqual(errors, []);
   console.log("Synthetic search flow passed");
 } finally {

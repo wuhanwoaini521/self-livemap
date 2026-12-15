@@ -2,11 +2,13 @@ import { places } from "./types";
 import { useEffect, useMemo, useState } from "react";
 import { AmapCanvas, type AMapStatus } from "./AmapCanvas";
 import type { ReactNode } from "react";
-import { buildMapScene, type MapSelection } from "./mapScene";
+import type { LocalTrip } from "./Neighborhood";
+import { buildMapScene, localScene, type MapSelection } from "./mapScene";
 import { candidateLabel } from "./mapScene";
 import type { ComparisonResponse, LocationRef, Requirement } from "./types";
 
 interface Props {
+  trip: LocalTrip | null;
   comparison: ComparisonResponse | null;
   requirements: Requirement[];
   selection: MapSelection;
@@ -19,10 +21,13 @@ interface Props {
   children: ReactNode;
 }
 
-export function MapWorkspace({ comparison, requirements, selection, onChange, heading, walking, busy, selectedHomes, workplace, children }: Props) {
+export function MapWorkspace({ trip, comparison, requirements, selection, onChange, heading, walking, busy, selectedHomes, workplace, children }: Props) {
   const scene = useMemo(
-    () => buildMapScene(comparison, selection, requirements, selectedHomes, workplace),
-    [comparison, selection, requirements, selectedHomes, workplace],
+    () => {
+      const base = buildMapScene(comparison, selection, requirements, selectedHomes, workplace);
+      return trip ? localScene(base, trip.home, trip.destination, trip.walk?.routeGeometry ?? null, selection.routesVisible) : base;
+    },
+    [comparison, selection, requirements, selectedHomes, workplace, trip],
   );
   const [mapStatus, setMapStatus] = useState<AMapStatus>("checking");
 
@@ -46,10 +51,10 @@ export function MapWorkspace({ comparison, requirements, selection, onChange, he
       <div className="map-toolbar">
         <div className="map-toolbar-leading">
           <div className="map-title-group">
-            <h2 id="map-heading">{heading}</h2>
+            <h2 id="map-heading">{trip ? trip.home.label + " → " + trip.destination.label : heading}</h2>
           </div>
           {comparison && <div className="map-tabs" role="group" aria-label="出行场景">
-            {requirements.map(({ category }) => <button key={category} type="button" aria-pressed={selection.category === category} onClick={() => onChange({ category, selectedRouteId: null })}>{category === "commute" ? (walking ? "步行上班" : "上班通勤") : places[category] + "步行"}</button>)}
+            {requirements.map(({ category }) => <button key={category} type="button" aria-pressed={!trip && selection.category === category} onClick={() => onChange({ category, selectedRouteId: null })}>{category === "commute" ? (walking ? "步行上班" : "上班通勤") : places[category] + "步行"}</button>)}
           </div>}
         </div>
         <details className="map-layer-menu">
