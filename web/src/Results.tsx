@@ -8,7 +8,7 @@ const categories = serviceTypes.filter(type => Object.values(places).includes(ty
 export type Order = "综合评分" | "通勤最短" | "配套最全";
 
 export function useScores(homes: LocationRef[], sessions: Map<string, NeighborhoodSession>, comparison: ComparisonResponse | null,
-  targets: string[]) {
+  targets: string[], weight = 60) {
   const [, refresh] = useReducer(n => n + 1, 0);
   const key = JSON.stringify(targets);
   useEffect(() => {
@@ -32,6 +32,7 @@ export function useScores(homes: LocationRef[], sessions: Map<string, Neighborho
   return new Map(comparison?.homes.map(home => {
     const origin = homes.find(item => item.id === home.homeId);
     const session = origin && sessions.get(homeKey(origin));
+    const idle = !targets.includes(home.homeId) && categories.some(type => !session?.results.has(type));
     const route = comparison.evidence.find(item => item.homeId === home.homeId && item.category === "commute");
     const seconds = route?.errorCode ? null : route?.durationSec ?? null;
     const commute = seconds == null ? null : Math.max(0, 60 - Math.ceil(seconds / 60));
@@ -41,15 +42,17 @@ export function useScores(homes: LocationRef[], sessions: Map<string, Neighborho
       const meters = nearest?.distance ?? null;
       return { label: type.name, name: nearest?.location.label, meters,
         missing: !result || result.failed || (!!nearest && meters == null),
-        text: !result ? "查询中…" : result.failed ? "查询失败" : !nearest ? "未搜到" : meters == null ? "待核实" : meters + " m" };
+        text: !result ? (idle ? "未查询" : "查询中…") : result.failed ? "查询失败" : !nearest ? "未搜到" : meters == null ? "待核实" : meters + " m" };
     });
     const pending = categories.some(type => !session?.results.has(type));
     const count = amenities.some(item => item.missing) ? null :
       amenities.filter(item => item.meters != null && item.meters <= 800).length;
     const life = count == null ? null : Math.min(40, count * 15);
-    const total = commute == null || life == null ? null : commute + life;
+    const travelPoints = commute == null ? null : Math.round(commute * weight / 60);
+    const lifePoints = life == null ? null : Math.round(life * (100 - weight) / 40);
+    const total = travelPoints == null || lifePoints == null ? null : travelPoints + lifePoints;
     return [home.homeId, { home, seconds, meters: route?.errorCode ? null : route?.distanceM ?? null,
-      commute, life, count, total, amenities, pending }];
+      commute, life, count, total, amenities, pending, idle, weight, travelPoints, lifePoints }];
   }));
 }
 
@@ -66,12 +69,14 @@ export function ordered(items: HomeResult[], scores: Scores, order: Order) {
   });
 }
 
-function duration(seconds: number | null) {
+export function duration(seconds: number | null) {
   if (seconds == null) return "待核实";
   return Math.floor(seconds / 60) + "分" + (seconds % 60 ? String(seconds % 60).padStart(2, "0") + "秒" : "钟");
 }
 
-export function ResultList({ items, scores, walking, picks, toggle, showMap, comparison, rules }: {
+export function ResultList({ items, scores, walking, picks, toggle, showMap, comparison, rules, lookup, selectedHome }: {
+  selectedHome: string;
+  lookup: (id: string) => void;
   items: HomeResult[]; scores: Scores; walking: boolean; picks: string[];
   toggle: (id: string) => void; showMap: (id: string) => void;
   comparison: ComparisonResponse; rules: Requirement[];
@@ -80,17 +85,18 @@ export function ResultList({ items, scores, walking, picks, toggle, showMap, com
     const s = scores.get(home.homeId)!;
     const chosen = picks.includes(home.homeId);
     const issues = comparison.verdicts.filter(v => v.homeId === home.homeId && (v.status === "fail" || v.status === "unknown"));
-    return <article key={home.homeId} className="result-card">
+    return <article key={home.homeId} className="result-card" data-map-selected={selectedHome === home.homeId}>
       <div className="result-heading">
         <h3>{home.label}</h3>
-        <details className="score-details">
+        {s.idle ? <button onClick={() => lookup(home.homeId)}>查配套与评分</button> : <details className="score-details">
           <summary><b>{s.total ?? (s.pending ? "计算中" : "待核实")}</b>{s.total != null && " 分"} <span>为什么是这个分</span></summary>
           <div>
             <p>通勤分 <b>{s.commute ?? "待核实"} / 60</b>　每分钟扣 1 分，不足一分钟向上取整，最低 0 分。</p>
             <p>配套分 <b>{s.life ?? "待核实"} / 40</b>　直线 800 米内{ s.count == null ? "的配套尚未核实" : "有 " + s.count + " 类配套"}，每类 15 分，最多 40 分。</p>
+            <p>按比例换算后分别四舍五入，通勤 {s.travelPoints ?? "待查"} / {s.weight}，配套 {s.lifePoints ?? "待查"} / {100 - s.weight}。</p>
             <p>两项相加，仅供选房参考。未确认入口的路线按地图点位估算。</p>
           </div>
-        </details>
+        </details>}
       </div>
       <p className="commute-data">{walking ? "步行" : "公交"}通勤 <strong>{duration(s.seconds)}</strong> · {s.meters == null ? "距离待核实" : s.meters + " 米"}</p>
       {!!issues.length && <p className="issues">{[...new Set(issues.flatMap(v => {
@@ -106,7 +112,7 @@ export function ResultList({ items, scores, walking, picks, toggle, showMap, com
         if (rule && route[rule.metric] == null) reasons.push(name + (rule.metric === "distanceM" ? "距离缺失" : "时间缺失"));
         return reasons.length ? reasons : [name + "待核实"];
       }))].join(" · ")}</p>}
-      <div className="amenity-grid">{s.amenities.map(item =>
+      <div className="amenity-grid">{s.amenities.filter(item => !s.idle || item.text !== "未查询").map(item =>
         <div key={item.label} title={item.name}><span>{item.label}</span><b>{item.text}</b></div>)}</div>
       <footer><small>高德 · 直线 1 公里内</small>
         <button onClick={() => showMap(home.homeId)}>地图与路线</button>

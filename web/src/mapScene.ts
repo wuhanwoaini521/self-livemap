@@ -56,6 +56,7 @@ export function buildMapScene(
   requirements: Requirement[],
   selectedHomes: LocationRef[] = [],
   workplace: LocationRef | null = null,
+  secondaryDestinationId: string | null = null,
 ): MapScene {
   const evidence = (comparison?.evidence ?? []).filter(item =>
     item.category === selection.category && (selection.home === "all" || item.homeId === selection.home));
@@ -77,12 +78,15 @@ export function buildMapScene(
   }
   const routes: MapRoute[] = evidence.map(item => {
     const candidateIndex = Math.max(0, comparison?.homes.findIndex(home => home.homeId === item.homeId) ?? 0);
+    const secondary = secondaryDestinationId !== null && item.destination.id === secondaryDestinationId;
     if (!markers.has(item.origin.id)) markers.set(item.origin.id, { location: item.origin, kind: "home", homeId: item.homeId, candidateIndex });
     markers.set(item.destination.id, { location: item.destination, kind: "destination", homeId: null, candidateIndex: null });
     return {
-      id: item.id, homeId: item.homeId, label: `房源 ${candidateLabel(candidateIndex)}`,
-      color: CANDIDATE_COLORS[candidateIndex % CANDIDATE_COLORS.length], lineStyle: candidateIndex % 2 === 0 ? "solid" : "dashed",
-      selected: item.id === selection.selectedRouteId,
+      id: secondary ? `${item.id}-${secondaryDestinationId}` : item.id,
+      homeId: item.homeId, label: `${secondary ? "第二人 · " : ""}房源 ${candidateLabel(candidateIndex)}`,
+      color: CANDIDATE_COLORS[candidateIndex % CANDIDATE_COLORS.length],
+      lineStyle: secondary ? "dashed" : secondaryDestinationId ? "solid" : candidateIndex % 2 === 0 ? "solid" : "dashed",
+      selected: !secondary && item.id === selection.selectedRouteId,
       origin: item.origin,
       destination: item.destination,
       path: item.source === "amap" ? item.routeGeometry : null,

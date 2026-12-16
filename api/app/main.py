@@ -9,6 +9,8 @@ from pydantic import Field, TypeAdapter, ValidationError
 from fastapi import FastAPI, HTTPException, Request
 
 from app.amap import js_api_config, proxy_jsapi_log, proxy_jsapi_service, proxy_map_style
+from app.assistant import router as assistant_router
+from app.pair import router as pair_router
 from app.demo import build_demo_evidence
 from app.rules import evaluate_comparison
 from app.schemas import (
@@ -18,7 +20,9 @@ from app.schemas import (
     EvaluateRequest,
 )
 
-app = FastAPI(title="住这儿 · 演示 API", version="0.2.0")
+app = FastAPI(title="住这儿 · 演示 API", version="0.3.0")
+app.include_router(assistant_router)
+app.include_router(pair_router)
 
 
 @app.middleware("http")

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
-import { NeighborhoodSession, nearbyServices, planLocalWalk, serviceTypes, type ServicePlace, type ServiceResult, type ServiceType, type Walk } from "./amapRoutes";
+import { NeighborhoodSession, nearbyServices, planLocalWalk, serviceTypes, type ServicePlace, type ServiceType, type Walk } from "./amapRoutes";
 import type { Evidence, LocationRef } from "./types";
 import "./neighborhood.css";
 
@@ -71,7 +71,8 @@ export function homeKey(place: LocationRef) {
   return JSON.stringify([place.id, place.cityCode, place.lng, place.lat]);
 }
 
-export function Neighborhood({ home, sessions, routes, trip, onTrip }: {
+export function Neighborhood({ home, sessions, routes, trip, onTrip, onResults }: {
+  onResults: () => void;
   sessions: Map<string, NeighborhoodSession>;
   home: LocationRef;
   routes: Evidence[];
@@ -80,8 +81,9 @@ export function Neighborhood({ home, sessions, routes, trip, onTrip }: {
 }) {
   const key = homeKey(home);
   const [session] = useState(() => sessions.get(key) ?? new NeighborhoodSession());
-  const [results, setResults] = useState<ServiceResult[]>(() => [...session.results.values()]);
+  const results = [...session.results.values()];
   const [retry, setRetry] = useState(0);
+  const [requested, setRequested] = useState(false);
   const [expanded, setExpanded] = useState<ServiceType["group"] | null>(null);
   const [walks, setWalks] = useState(() => new Map(session.walks));
   const request = useRef(0);
@@ -95,27 +97,21 @@ export function Neighborhood({ home, sessions, routes, trip, onTrip }: {
   }, [trip]);
   useEffect(() => {
     sessions.set(key, session);
-    if (session.results.size === serviceTypes.length) {
-      if (results.length !== session.results.size) setResults([...session.results.values()]);
-      return;
-    }
+    if (!requested) return;
+    if (session.results.size === serviceTypes.length) return;
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
-      // A request from the previous visit may have finished during the debounce.
-      setResults([...session.results.values()]);
-      void nearbyServices(home, session, controller.signal, () => {
-        if (!controller.signal.aborted) setResults([...session.results.values()]);
-      });
+      void nearbyServices(home, session, controller.signal, onResults);
     }, 350);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [key, sessions, session, retry]);
+  }, [key, sessions, session, retry, requested]);
 
   useEffect(() => () => { request.current++; }, []);
   const failed = results.filter(item => item.failed);
-  const pending = results.length < serviceTypes.length;
+  const pending = requested && results.length < serviceTypes.length;
   const choices: Choice[] = results.flatMap(({ type, results: points }) => points.map(point => {
     const previous = routes.find(route => route.mode === "walking" && !route.errorCode &&
       route.destination.id === point.location.id && route.destination.lng === point.location.lng &&
@@ -177,7 +173,11 @@ export function Neighborhood({ home, sessions, routes, trip, onTrip }: {
       <h2>{home.label} · 周边配套</h2>
       <span>高德 · 直线 1 公里内</span>
     </header>
-    <div className="life-groups">
+    {!requested && session.results.size < serviceTypes.length && <div className="quick-input advice">
+      <button onClick={() => setRequested(true)}>查完整周边配套</button>
+      <small>最多补查 {serviceTypes.length - session.results.size} 类，切换小区不会自动查询。</small>
+    </div>}
+    {(requested || results.length > 0) && <div className="life-groups">
       {groups.map(group => {
         const best = recommendation(group);
         const waiting = serviceTypes.some(type => type.group === group && !results.some(result => result.type === type));
@@ -190,12 +190,12 @@ export function Neighborhood({ home, sessions, routes, trip, onTrip }: {
             setExpanded(expanded === group ? null : group);
           }}>
           <span><ServiceArt group={group} />{group}<i aria-hidden="true">{best && (expanded === group ? "−" : "＋")}</i></span>
-          <strong>{best?.location.label ?? (waiting ? "查询中…" : unavailable ? "查询不完整" : "暂未搜到")}</strong>
+          <strong>{best?.location.label ?? (waiting ? (requested ? "查询中…" : "未查询") : unavailable ? "查询不完整" : "暂未搜到")}</strong>
           <small>{best && distanceLabel(best)}</small>
         </button>;
       })}
-    </div>
-    <details className="life-summary">
+    </div>}
+    {(requested || results.length > 0) && <details className="life-summary">
       <summary>{pending ? `正在查找生活配套 · ${results.length} / ${serviceTypes.length}` : "查看周边分布与推荐依据"}{!home.entranceConfirmed && " · 起点待确认"}</summary>
     <p>
       {pending ? `正在查找生活配套 · ${results.length} / ${serviceTypes.length}`
@@ -206,7 +206,7 @@ export function Neighborhood({ home, sessions, routes, trip, onTrip }: {
       {!pending && missing.length > 0 && ` 1 公里内未搜到${missing.map(type => type.name).join("、")}。`}
     </p>
       买菜优先看超市和菜市场，其他按直线距离展示。展开可查步行路线。
-    </details>
+    </details>}
     {expanded && <div className="life-list">
       {inspected.map(item => <button key={item.type.name + item.location.id} className="service-row"
         aria-pressed={selected?.location.id === item.location.id}
@@ -220,7 +220,8 @@ export function Neighborhood({ home, sessions, routes, trip, onTrip }: {
       <button disabled={pending} onClick={() => {
         failed.forEach(item => session.results.delete(item.type));
         setRetry(value => value + 1);
-        setResults(results.filter(item => !item.failed));
+        setRequested(true);
+        onResults();
       }}>重试失败项</button></p>}
     {trip && <div ref={tripBox} className="life-trip" key={trip.destination.id}>
       <button onClick={() => { request.current++; onTrip(null); }}>返回筛选路线</button>

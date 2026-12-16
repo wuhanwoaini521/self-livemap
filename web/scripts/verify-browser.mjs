@@ -41,7 +41,7 @@ async function searchAndSelect(inputLabel, buttonLabel, keyword, resultIncludes)
 
 try {
   await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
-  await page.getByRole("heading", { name: "一个工作地，多个小区怎么选？" }).waitFor();
+  await page.getByRole("heading", { name: "日常路线对比" }).waitFor();
   await page.waitForFunction(() => {
     const status = document.querySelector(".location-picker")?.getAttribute("data-search-status");
     return ["not-configured", "ready", "error"].includes(status ?? "");
@@ -58,16 +58,16 @@ try {
     await page.getByRole("button", { name: "修改", exact: true }).click();
     assert.equal(await page.getByRole("button", { name: "步行", exact: true }).getAttribute("aria-pressed"), "true");
     assert.equal(await page.locator(".rule-row").count(), 1);
-    await page.locator(".recommendation-run-button").waitFor({ timeout: 30000 });
-    assert.ok(await page.locator(".recommendation-list li").count() >= 2, "workplace selection should recommend nearby community POIs");
+    await page.locator(".result-card").first().waitFor({ timeout: 90000 });
+    await page.waitForFunction(() => !document.querySelector(".loading-results"), null, { timeout: 90000 });
+    assert.ok(await page.locator(".result-card").count() >= 2, "workplace selection should automatically compare the first nearby candidates");
     await page.getByRole("button", { name: "收起", exact: true }).click();
     await page.screenshot({ path: join(artifactsDir, "selected.png") });
-    await page.getByRole("button", { name: "查看附近小区" }).click();
-    await page.locator(".result-card").first().waitFor({timeout: 60000});
     await page.waitForFunction(() => !document.querySelector(".result-list")?.innerText.includes("查询中"), null, {timeout: 65000});
     await page.screenshot({path: join(artifactsDir, "ranked.png")});
     await page.getByRole("button", {name:"地图",exact:true}).click();
     await page.locator(".home-info").waitFor({ timeout: 60000 });
+    await page.getByRole("button", { name: "查完整周边配套" }).click();
     await page.locator('.life-panel[aria-busy="false"]').waitFor({ timeout: 85000 });
     console.log("Nearby groups with results", await page.locator(".life-groups button:enabled").count());
     for (const width of [756, 390, 320, 1280]) {
@@ -122,12 +122,14 @@ try {
     await page.setViewportSize(viewport);
     const layout = await page.evaluate(() => ({
       overflow: document.documentElement.scrollWidth > window.innerWidth,
-      sidebarRight: document.querySelector(".filter-sidebar")?.getBoundingClientRect().right ?? null,
-      mainLeft: document.querySelector(".comparison-main")?.getBoundingClientRect().left ?? null,
+      controlsWidth: document.querySelector(".filter-sidebar")?.getBoundingClientRect().width ?? null,
+      resultsLeft: document.querySelector(".comparison-main .result-tools")?.getBoundingClientRect().left ?? null,
+      mapLeft: document.querySelector(".comparison-main .map-workspace")?.getBoundingClientRect().left ?? null,
       mapWidth: document.querySelector(".map-workspace")?.getBoundingClientRect().width ?? null,
     }));
     assert.equal(layout.overflow, false, `layout should not overflow at ${viewport.width}px`);
-    assert.ok(layout.sidebarRight !== null && layout.mainLeft !== null && layout.sidebarRight < layout.mainLeft);
+    assert.ok(layout.controlsWidth !== null && layout.controlsWidth <= viewport.width);
+    assert.ok(layout.resultsLeft !== null && layout.mapLeft !== null && layout.mapLeft > layout.resultsLeft);
     assert.ok(layout.mapWidth !== null && layout.mapWidth > 0);
     if (!mapConfig.enabled) await page.screenshot({ path: join(artifactsDir, `ui-${viewport.width}x${viewport.height}.png`), fullPage: false });
   }

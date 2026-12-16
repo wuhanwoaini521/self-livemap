@@ -5,11 +5,13 @@ import type { ReactNode } from "react";
 import type { LocalTrip } from "./Neighborhood";
 import { buildMapScene, localScene, type MapSelection } from "./mapScene";
 import { candidateLabel } from "./mapScene";
-import type { ComparisonResponse, LocationRef, Requirement } from "./types";
+import type { ComparisonResponse, Evidence, LocationRef, Requirement } from "./types";
 
 interface Props {
   trip: LocalTrip | null;
   comparison: ComparisonResponse | null;
+  pairRoutes: Evidence[];
+  pairDestination: LocationRef | null;
   requirements: Requirement[];
   selection: MapSelection;
   onChange: (update: Partial<MapSelection>) => void;
@@ -21,13 +23,19 @@ interface Props {
   children: ReactNode;
 }
 
-export function MapWorkspace({ trip, comparison, requirements, selection, onChange, heading, walking, busy, selectedHomes, workplace, children }: Props) {
+export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, requirements, selection, onChange, heading, walking, busy, selectedHomes, workplace, children }: Props) {
   const scene = useMemo(
     () => {
-      const base = buildMapScene(comparison, selection, requirements, selectedHomes, workplace);
+      const mapComparison = comparison && pairRoutes.length
+        ? { ...comparison, evidence: [...comparison.evidence, ...pairRoutes] }
+        : comparison;
+      const base = buildMapScene(mapComparison, selection, requirements, selectedHomes, workplace, pairDestination?.id ?? null);
+      if (pairDestination && !base.markers.some(marker => marker.location.id === pairDestination.id)) {
+        base.markers.push({ location: pairDestination, kind: "destination", homeId: null, candidateIndex: null });
+      }
       return trip ? localScene(base, trip.home, trip.destination, trip.walk?.routeGeometry ?? null, selection.routesVisible) : base;
     },
-    [comparison, selection, requirements, selectedHomes, workplace, trip],
+    [comparison, pairRoutes, pairDestination, selection, requirements, selectedHomes, workplace, trip],
   );
   const [mapStatus, setMapStatus] = useState<AMapStatus>("checking");
 
@@ -44,6 +52,7 @@ export function MapWorkspace({ trip, comparison, requirements, selection, onChan
         <div className="map-toolbar-leading">
           <div className="map-title-group">
             <h2 id="map-heading">{trip ? trip.home.label + " → " + trip.destination.label : heading}</h2>
+            {pairRoutes.length > 0 && <small className="pair-route-key">虚线表示第二人路线</small>}
           </div>
           {comparison && <div className="map-tabs" role="group" aria-label="出行场景">
             {requirements.map(({ category }) => <button key={category} type="button" aria-pressed={!trip && selection.category === category} onClick={() => onChange({ category, selectedRouteId: null })}>{category === "commute" ? (walking ? "步行上班" : "上班通勤") : places[category] + "步行"}</button>)}
