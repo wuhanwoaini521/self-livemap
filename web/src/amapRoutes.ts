@@ -341,9 +341,9 @@ export class NeighborhoodSession {
 }
 
 export async function nearbyServices(home: LocationRef, session: NeighborhoodSession, signal: AbortSignal,
-  receive: (result: ServiceResult) => void) {
+  receive: (result: ServiceResult) => void, types: readonly ServiceType[] = serviceTypes) {
   // Finish already-issued requests in their original home's session, even after a tab switch.
-  const queue = serviceTypes.filter(type => !session.results.has(type) && !session.pending.has(type));
+  const queue = types.filter(type => !session.results.has(type) && !session.pending.has(type));
   for (const task of session.pending.values()) void task.then(receive);
   if (!queue.length) return;
   let sdk: AMapSdk;
@@ -363,6 +363,12 @@ export async function nearbyServices(home: LocationRef, session: NeighborhoodSes
       if (!type) return;
       await waitForPlace();
       if (signal.aborted) return;
+      // A detail view and a list card can queue the same search before the rate limiter releases it.
+      const existing = session.results.get(type) ?? session.pending.get(type);
+      if (existing) {
+        receive(await existing);
+        continue;
+      }
       const task = searchService(sdk, home, type)
         .then(results => ({ type, results, failed: false }))
         .catch(() => ({ type, results: [], failed: true }));

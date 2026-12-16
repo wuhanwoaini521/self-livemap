@@ -3,6 +3,7 @@ import { places, type Facility } from "./types";
 import { reevaluateComparison } from "./api";
 import { homeKey, Neighborhood, type LocalTrip } from "./Neighborhood";
 import { calculateAMapEvidence, type NeighborhoodSession } from "./amapRoutes";
+import { CompareBar, ResultList, Relaxation, ordered, useScores, type Order } from "./Results";
 import { LocationPicker } from "./LocationPicker";
 import { MapWorkspace } from "./MapWorkspace";
 import { candidateLabel, CANDIDATE_COLORS, type MapSelection } from "./mapScene";
@@ -17,7 +18,7 @@ import type {
 } from "./types";
 
 const INITIAL_REQUIREMENTS: Requirement[] = [
-  { id: "commute-limit", category: "commute", metric: "durationSec", maxValue: 40 * 60, required: true },
+  { id: "commute-limit", category: "commute", metric: "durationSec", maxValue: 30 * 60, required: true },
 ];
 
 const icons = {
@@ -85,26 +86,43 @@ const extras: Facility[] = ["park", "supermarket", "market", "subway"];
 
 function defaultRule(category: Category): Requirement {
   return INITIAL_REQUIREMENTS.find(rule => rule.category === category) ??
-    { id: category + "-limit", category, metric: "durationSec", maxValue: category === "park" ? 900 : 600, required: true };
+    { id: category + "-limit", category, metric: "distanceM", maxValue: 800, required: true };
+}
+
+function threshold(rule: Requirement) {
+  return rule.metric === "distanceM" ? rule.maxValue + "m" : rule.maxValue / 60 + " 分钟";
+}
+
+function describe(rule: Requirement, walk: boolean) {
+  const label = rule.category === "commute" ? (walk ? "步行通勤" : "公交通勤") : places[rule.category];
+  return label + " ≤ " + threshold(rule) + (rule.required ? "" : "（仅对比）");
 }
 
 function parsePreferences(text: string) {
   const rules = new Map<Category, Requirement>();
   const skipped: string[] = [];
+  let walk: boolean | undefined;
   for (const part of text.split(/[，,。；;、\n]|以及|并且/).filter(value => value.trim())) {
-    const names = part.match(/通勤|上班|公园|超市|菜市场|买菜|地铁站?/g);
-    const times = [...part.matchAll(/(\d+)\s*分(?:钟)?/g)];
-    const minutes = Number(times[0]?.[1]);
-    if (!names || names.length !== 1 || times.length !== 1 || minutes < 1 || minutes > 120 ||
-        /至少|以上|不少于|不低于|小时|公里|米|[.负-]|不用|无需|不考虑/.test(part)) {
+    const walkingOnly = /^\s*步行\s*(?:距离|路程)?\s*(?:不超过|最多|≤|<=)?\s*\d+\s*(?:分钟?|米|m)\s*(?:以内|内)?\s*$/i.test(part);
+    const names = walkingOnly ? ["通勤"] : part.match(/通勤|上班|公园|超市|菜市场|买菜|地铁站?/g);
+    const matches = [...part.matchAll(/(\d+)\s*(分钟?|米|m)/gi)];
+    const value = Number(matches[0]?.[1]);
+    const distance = /米|m/i.test(matches[0]?.[2] || "");
+    if (!names || names.length !== 1 || matches.length !== 1 || value < 1 || value > (distance ? 5000 : 120) ||
+        /至少|以上|不少于|不低于|小时|公里|[.负-]|不用|无需|不考虑|不想|不要|大于|超过/.test(part.replaceAll("不超过", ""))) {
       skipped.push(part);
       continue;
     }
-    const category: Category = /通勤|上班/.test(part) ? "commute" : /公园/.test(part) ? "park"
+    const category: Category = walkingOnly || /通勤|上班/.test(part) ? "commute" : /公园/.test(part) ? "park"
       : /超市/.test(part) ? "supermarket" : /地铁/.test(part) ? "subway" : "market";
-    rules.set(category, { ...defaultRule(category), maxValue: minutes * 60, required: !/最好|仅对比|参考|偏好/.test(part) });
+    if (category === "commute") {
+      if (/公交/.test(part) && (distance || /步行/.test(part))) { skipped.push(part); continue; }
+      walk = /公交/.test(part) ? false : distance || /步行/.test(part) ? true : undefined;
+    }
+    rules.set(category, { ...defaultRule(category), metric: distance ? "distanceM" : "durationSec",
+      maxValue: distance ? value : value * 60, required: !/最好|仅对比|参考|偏好/.test(part) });
   }
-  return { rules: [...rules.values()], skipped };
+  return { rules: [...rules.values()], skipped, walk };
 }
 
 export function App() {
@@ -114,8 +132,16 @@ export function App() {
   const [evidence, setEvidence] = useState<Evidence[] | null>(null);
   const [comparison, setComparison] = useState<ComparisonResponse | null>(null);
   const [group, setGroup] = useState<HomeResult["status"] | null>(null);
+  const [order, setOrder] = useState<Order>("综合评分");
+  const [view, setView] = useState<"列表" | "地图">("列表");
+  const [picks, setPicks] = useState<string[]>([]);
+  const [pickerVersion, setPickerVersion] = useState(0);
+  const togglePick = (id: string) => setPicks(prev => prev.includes(id)
+    ? prev.filter(item => item !== id) : prev.length < 3 ? [...prev, id] : prev);
   const [phrase, setPhrase] = useState("");
+  const [editor, setEditor] = useState<"filters" | "phrase" | null>(null);
   const parsed = parsePreferences(phrase);
+  const reviewing = editor === "phrase" && !!phrase.trim();
   const [progress, setProgress] = useState("");
   const [calculating, setCalculating] = useState(false);
   const [evaluating, setEvaluating] = useState(false);
@@ -150,13 +176,22 @@ export function App() {
       return;
     }
     sessions.clear();
-    setHomes([]);
+    setView("列表");
+    setPicks([]);
+    if (!location) {
+      setPickerVersion(n => n + 1);
+      setEditor(null);
+      window.scrollTo({ top: 0, behavior: "instant" });
+      requestAnimationFrame(() => document.getElementById("workplace-search")?.focus());
+    }
+    if (workplace) setHomes([]);
     clearComparison();
   };
 
   const updateHomes = (locations: LocationRef[]) => {
     const retained = new Set(locations.map(homeKey));
     for (const key of sessions.keys()) if (!retained.has(key)) sessions.delete(key);
+    setPicks(prev => prev.filter(id => locations.some(home => home.id === id)));
     setHomes(locations);
     if (evidence && locations.length === homes.length && locations.every((home, i) => home.id === homes[i].id)) {
       setEvidence(evidence.map(item => ({ ...item, origin: locations.find(home => home.id === item.homeId)! })));
@@ -255,16 +290,23 @@ export function App() {
     };
   }, [calculating, currentEvaluationKey, evidence, homeIdsKey, requirements]);
 
-  const updateRequirement = (category: Category, update: Partial<Pick<Requirement, "required" | "maxValue">>) => {
+  const updateRequirement = (category: Category, update: Partial<Pick<Requirement, "required" | "maxValue" | "metric">>) => {
     setGroup(null);
     setRequirements(current => current.map(item => item.category === category ? { ...item, ...update } : item));
   };
 
-  const applyRules = (changes: Requirement[]) => {
+  const applyRules = (changes: Requirement[], walk = walking) => {
     const next = new Map(requirements.map(rule => [rule.category, rule]));
     changes.forEach(rule => next.set(rule.category, rule));
-    setRequirements([...next.values()].sort((a, b) => Object.keys(places).indexOf(a.category) - Object.keys(places).indexOf(b.category)));
-    setPhrase("");
+    const rules = [...next.values()].sort((a, b) => Object.keys(places).indexOf(a.category) - Object.keys(places).indexOf(b.category));
+    setRequirements(rules);
+    if (walking !== walk) {
+      setWalking(walk);
+      focus("all", "commute");
+    }
+    if (evidence && (walking !== walk || rules.some(rule => !evidence.some(item => item.category === rule.category)))) {
+      void compare(homes, walk, rules);
+    }
   };
 
   const retry = () => {
@@ -278,17 +320,30 @@ export function App() {
   };
 
   const ranked = comparison ? rankedHomes(comparison, requirements) : [];
+  useEffect(() => {
+    if (comparison && !comparisonPending && ranked.length === 0 && !group && matchMedia("(max-width: 920px)").matches) {
+      document.getElementById("results")?.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+  }, [comparison, comparisonPending, ranked.length, group]);
   const groups = comparison ? [
     { key: requirements.some(item => item.required) ? "meets_requirements" : "comparison_only", title: requirements.some(item => item.required) ? "符合条件" : "仅对比", items: ranked },
     { key: "needs_review", title: "待核实", items: comparison.homes.filter(home => home.status === "needs_review") },
     { key: "not_met", title: "不符合", items: comparison.homes.filter(home => home.status === "not_met") },
   ] as const : [];
-  const active = groups.find(item => item.key === group && item.items.length) ?? groups.find(item => item.items.length);
-  const visible = comparison && active ? {
-    ...comparison, homes: active.items,
+  const awaitingReview = !ranked.length && !!groups[1]?.items.length;
+  const active = groups.find(item => item.key === group && item.items.length) ?? groups[awaitingReview ? 1 : 0];
+  const targets = [...new Set([...picks, ...(active?.items.map(h => h.homeId) ?? [])])].sort();
+  const scores = useScores(homes, sessions, comparison, comparison ? targets : []);
+  const visible = comparison && active?.items.length ? {
+    ...comparison, homes: ordered(active.items, scores, order),
     evidence: comparison.evidence.filter(item => active.items.some(home => home.homeId === item.homeId)),
   } : null;
   const current = visible?.homes.find(home => home.homeId === mapSelection.home) ?? visible?.homes[0];
+  useEffect(() => {
+    if (view === "地图" && current && current.homeId !== mapSelection.home) {
+      setMapSelection(prev => ({ ...prev, home: current.homeId }));
+    }
+  }, [view, current?.homeId, mapSelection.home]);
   const location = homes.find(home => home.id === current?.homeId);
   useEffect(() => { setTrip(null); }, [current?.homeId]);
   const localTrip = trip && trip.home.id === current?.homeId ? trip : null;
@@ -296,90 +351,132 @@ export function App() {
   const route = selected.find(item => item.category === mapSelection.category);
   const focus = (home: string, category = mapSelection.category) =>
     setMapSelection(prev => ({ ...prev, home, category, selectedRouteId: null }));
-  const limits = requirements.filter(rule => rule.required).map(rule =>
-    (rule.category === "commute" ? (walking ? "步行上班" : "公交通勤") : requirementLabel(rule.category)) + " ≤ " + rule.maxValue / 60 + " 分钟");
+  const removeRule = (category: Category) => {
+    if (category === "commute") updateRequirement("commute", { required: false });
+    else {
+      if (mapSelection.category === category) focus("all", "commute");
+      setRequirements(current => current.filter(item => item.category !== category));
+    }
+  };
+  const chips = <div className="filter-chips">
+    {requirements.map(rule => <span key={rule.id}>{rule.category === "commute" && !rule.required
+      ? (walking ? "步行通勤 · 仅对比" : "公交通勤 · 仅对比") : describe(rule, walking)}
+      {(rule.required || rule.category !== "commute") && <button disabled={calculating}
+        aria-label={"删除条件 " + requirementLabel(rule.category)} onClick={() => removeRule(rule.category)}>×</button>}
+    </span>)}
+    {requirements.length === 1 && <small>生活配套未设置</small>}
+  </div>;
+  const showMap = (home: string) => {
+    const issue = comparison?.verdicts.find(v => v.homeId === home && (v.status === "fail" || v.status === "unknown"));
+    const category = requirements.find(r => r.id === issue?.requirementId)?.category ?? "commute";
+    setTrip(null);
+    focus(home, category);
+    setView("地图");
+    requestAnimationFrame(() => document.querySelector(".result-tools")?.scrollIntoView({ block: "start" }));
+  };
+  const changed = !walking || requirements.length > 1 || !requirements[0].required ||
+    requirements[0].metric !== "durationSec" || requirements[0].maxValue !== INITIAL_REQUIREMENTS[0].maxValue;
   const changeMode = (walk: boolean) => {
     if (walking === walk) return;
-    setWalking(walk);
-    focus("all", "commute");
-    if (evidence) void compare(homes, walk);
+    const commute = requirements[0];
+    applyRules(!walk && commute.metric === "distanceM" ?
+      [{ ...INITIAL_REQUIREMENTS[0], required: commute.required }] : [], walk);
   };
 
   return (
-    <div className="app-shell">
+    <div className={"app-shell" + (picks.length ? " has-picks" : "")}>
       <header className="site-header">
-        <a className="brand" href="#top" aria-label="住这儿，回到顶部">
+        <span className="brand">
           <img src="/favicon.svg" width="34" height="34" alt="" />住这儿
-        </a>
+        </span>
         <h1>一个工作地，多个小区怎么选？</h1>
-        <a href="#map-title"><Icon name="map" />查看地图</a>
+
       </header>
+      {workplace && <div className="result-context" data-testid="recommendation-summary">
+        <div className="context-location"><Icon name="map" /><strong>{workplace.label}</strong>
+          <button aria-label="更换工作地" disabled={calculating || evaluating} onClick={() => updateWorkplace(null)}>更换</button>
+        </div>
+        {chips}
+        <button aria-label="修改筛选条件" onClick={() => {
+          setEditor("filters");
+          requestAnimationFrame(() => document.querySelector(".entry-head")?.scrollIntoView({ block: "start" }));
+        }}>修改</button>
+      </div>}
       <main id="top" className="page-content">
-        <div className="comparison-workspace">
-          <aside className="filter-sidebar" aria-label="地点选择与生活半径筛选">
-            <LocationPicker
+        <div className={comparison || calculating ? "comparison-workspace" : "comparison-workspace intro"}>
+            <LocationPicker key={pickerVersion}
+              preview={!comparison && !calculating}
               workplace={workplace}
               homes={homes}
               onWorkplaceChange={updateWorkplace}
               onHomesChange={updateHomes}
               onCompare={compare}
               onRecommend={compare}
+              reviewing={reviewing}
+              pendingRoutes={!!evidence && requirements.some(rule => !evidence.some(item => item.category === rule.category))}
               comparing={calculating || evaluating}
               error={error}
             >
-              <div className="filter-heading">
+              <div className="entry-head">
                 <h2 className="compact-title"><i>02</i>筛选条件</h2>
-                <div className="mode-picker" aria-label="通勤方式">
-                  {[true, false].map(walk => <button key={String(walk)} disabled={calculating || evaluating}
-                    aria-pressed={walking === walk} onClick={() => changeMode(walk)}>{walk ? "步行" : "公交"}</button>)}
+                <button aria-expanded={editor === "phrase"} onClick={() => setEditor(editor === "phrase" ? null : "phrase")}>
+                  <span aria-hidden="true">✦ </span>一句话设置条件
+                </button>
+              </div>
+              <div className="criteria-line">
+                {workplace ? <span>{requirements.filter(item => item.required).length} 项必选 · {requirements.filter(item => !item.required).length} 项仅对比</span>
+                  : changed ? chips : <span>步行通勤 ≤ 30 分钟 · 生活配套未设置</span>}
+                <button aria-expanded={editor === "filters"} onClick={() => setEditor(editor === "filters" ? null : "filters")}>{editor === "filters" ? "收起" : "修改"}</button>
+              </div>
+              {editor === "filters" && <div className="criteria-editor">
+                {requirements.map(rule => <RequirementLimitControl key={rule.id} requirement={rule} walking={walking}
+                  disabled={calculating} onMode={changeMode}
+                  onLimitChange={(maxValue, metric) => updateRequirement(rule.category, { maxValue, metric })}
+                  onRequiredChange={required => updateRequirement(rule.category, { required })}
+                  onRemove={() => removeRule(rule.category)} />)}
+                <div className="preference-input">
+                  {extras.filter(category => !requirements.some(rule => rule.category === category)).map(category =>
+                    <button key={category} disabled={calculating} onClick={() => applyRules([defaultRule(category)])} aria-label={`＋ ${places[category]}`}><Icon name={category} />{places[category]} ＋</button>)}
                 </div>
-              </div>
-              {requirements.map(requirement => <RequirementLimitControl
-                key={requirement.id} walking={walking} requirement={requirement} disabled={calculating}
-                onLimitChange={maxValue => updateRequirement(requirement.category, { maxValue })}
-                onRequiredChange={required => updateRequirement(requirement.category, { required })}
-                onRemove={() => {
-                  if (mapSelection.category === requirement.category) focus("all", "commute");
-                  setRequirements(current => current.filter(rule => rule.category !== requirement.category));
-                }}
-              />)}
-              <div className="preference-input">
-                {extras.filter(category => !requirements.some(rule => rule.category === category)).map(category =>
-                  <button key={category} disabled={calculating} onClick={() => applyRules([defaultRule(category)])} aria-label={`＋ ${places[category]}`}><Icon name={category} />{places[category]} ＋</button>)}
-              </div>
-              <div className="secondary-actions">
-              <details className="quick-input">
-                <summary>一句话设置条件</summary>
-                <textarea id="query-phrase" aria-label="一句话设置条件" disabled={calculating} rows={2} maxLength={240} placeholder="通勤不超过30分钟，公园最好15分钟，买菜10分钟" value={phrase} onChange={event => setPhrase(event.currentTarget.value)} />
-                {phrase && <div aria-live="polite">
-                  {parsed.rules.map(rule => <p key={rule.id}>{requirementLabel(rule.category)} ≤ {rule.maxValue / 60} 分钟 · {rule.required ? "计入筛选" : "仅对比"}</p>)}
-                  {parsed.skipped.length > 0 && <p>未识别（请用逗号分隔并注明分钟）{parsed.skipped.join("、")}</p>}
-                  <button disabled={calculating || !parsed.rules.length} onClick={() => applyRules(parsed.rules)}>应用识别到的条件</button>
-                </div>}
-              </details>
-              <button
-                type="button"
-                className="reset-filters"
-                disabled={calculating || evaluating} onClick={() => {
+                {requirements.length > 1 && <small>配套按高德规划的步行路线筛选。</small>}
+                {changed && <button className="reset-filters" disabled={calculating} onClick={() => {
                   setRequirements(INITIAL_REQUIREMENTS);
                   setTrip(null);
                   setWalking(true);
                   if (!walking && evidence) void compare(homes, true, INITIAL_REQUIREMENTS);
                   setPhrase("");
-                  setMapSelection(current => ({ ...current, category: "commute", selectedRouteId: null }));
-                }}
-              >恢复默认条件</button>
-              </div>
+                  focus("all", "commute");
+                }}>恢复默认条件</button>}
+              </div>}
+              {editor === "phrase" && <div className="quick-input">
+                <textarea id="query-phrase" aria-label="一句话设置条件" rows={2} maxLength={240}
+                  placeholder="例如：步行上班不超过30分钟，公园800米内，超市500米内"
+                  value={phrase} onChange={event => setPhrase(event.currentTarget.value)} />
+                {reviewing && <div aria-live="polite">
+                  <small>本地识别 · 确认后更新以下条件，其他条件保留</small>
+                  <div className="parsed-tags">{parsed.rules.map(rule => <span key={rule.id}>{describe(rule, parsed.walk ?? walking)}</span>)}</div>
+                  {!!parsed.skipped.length && <p>未识别（请用逗号分隔并注明分钟或米）{parsed.skipped.join("、")}</p>}
+                  {!!parsed.rules.length && <button className="recommendation-run-button" disabled={calculating} onClick={() => {
+                    applyRules(parsed.rules, parsed.walk);
+                    setPhrase("");
+                    setEditor(null);
+                  }}>确认应用条件</button>}
+                  <button className="discard" onClick={() => { setPhrase(""); setEditor(null); }}>取消</button>
+                </div>}
+              </div>}
               {calculating && <p role="status">{progress}</p>}
-              {evidence && requirements.some(rule => !evidence.some(item => item.category === rule.category)) &&
-                <button className="analyze-button" disabled={calculating || evaluating} onClick={() => void compare()}>补查新增配套路线</button>}
             </LocationPicker>
-          </aside>
 
-          <div className="comparison-main" id="results">
-            {comparison && <div className="filter-summary" data-testid="recommendation-summary">
-              <a href="#top">修改条件</a>
-              <strong>{limits.length ? "须全部满足" : "仅对比，不筛选"}</strong> {limits.join(" · ")}
+          {(comparison || calculating) && <div className="comparison-main" id="results">
+            {visible && <div className="result-tools">
+              <label>排序 <select aria-label="小区排序" value={order} onChange={e => setOrder(e.target.value as Order)}>
+                {["综合评分", "通勤最短", "配套最全"].map(label => <option key={label}>{label}</option>)}
+              </select></label>
+              <div>{(["列表", "地图"] as const).map(mode => <button key={mode} aria-pressed={view === mode}
+                onClick={() => {
+                  if (mode === "地图" && current) focus(current.homeId);
+                  setView(mode);
+                }}>{mode}</button>)}</div>
             </div>}
             {comparison && <div className="result-groups" role="group" aria-label="筛选结果">
               <strong aria-live="polite">{comparisonPending ? "正在更新…" : `已分析 ${comparison.homes.length} 个小区`}</strong>
@@ -389,8 +486,26 @@ export function App() {
                 setMapSelection(current => ({ ...current, home: "all", selectedRouteId: null }));
               }}>{item.title} {item.items.length}</button>)}
             </div>}
-            {calculating && <div className="comparison-placeholder" role="status">{progress}</div>}
-            {visible && <div className="home-overview">
+            {comparison && !comparisonPending && awaitingReview && active?.key === "needs_review" && <aside className="relaxation" role="status">
+              {workplace && !workplace.entranceConfirmed && requirements[0].required ? <>
+                <strong>请确认通勤终点是否为「{workplace.label}」</strong>
+                <p>这 {active.items.length} 个小区都以这里为终点。确认后会按已有路线重新筛选。</p>
+                <button onClick={() => updateWorkplace({ ...workplace, entranceSource: "user", entranceConfirmed: true })}>确认通勤终点</button>
+                <button onClick={() => updateWorkplace(null)}>更换地点</button>
+              </> : <>
+                <strong>{active.items.length} 个小区尚不能判断是否符合条件</strong>
+                <p>请在“地图与路线”中核对点位或重试缺失的路线。</p>
+              </>}
+            </aside>}
+            {comparison && !comparisonPending && !awaitingReview && <Relaxation comparison={comparison} rules={requirements} count={ranked.length}
+              apply={rules => { setRequirements(rules); setGroup(null); setView("列表"); }} />}
+            {comparison && !visible && !comparisonPending && <p className="empty-guide">可切换到{groups.filter(g => g.items.length).map(g => "“" + g.title + "”").join("或")}查看具体原因。</p>}
+            {calculating && <div className="loading-results" role="status">{progress}
+              {[1, 2, 3].map(item => <div key={item} aria-hidden="true"><i /><i /><i /></div>)}
+            </div>}
+            {view === "列表" && visible && <ResultList items={visible.homes} scores={scores} walking={walking}
+              picks={picks} toggle={togglePick} showMap={showMap} comparison={visible} rules={requirements} />}
+            {view === "地图" && visible && <div className="home-overview">
               <section className="home-choices" aria-label="选小区查看路线和周边">
                 <header>小区<span>{activeRequirement.category === "commute" ? (walking ? "步行通勤" : "公交通勤") : requirementLabel(activeRequirement.category)}</span></header>
                 <div className="home-strip">
@@ -410,8 +525,9 @@ export function App() {
                     return <span key={rule.id} className={comparisonPending ? "" : "metric-" + verdict?.status}>
                       {rule === activeRequirement && <Icon name={rule.category === "commute" && walking ? "walk" : rule.category} />}
                       <span className={rule === activeRequirement ? "primary-label" : undefined}>{rule.category === "commute" ? "通勤" : places[rule.category]}</span>
-                      <b>{item?.durationSec == null ? "待查" : formatDuration(item.durationSec)}</b>
-                      {!comparisonPending && verdict?.status === "fail" && " · 超时"}
+                      <b>{rule.metric === "distanceM" ? (item?.distanceM == null ? "待查" : item.distanceM + "m")
+                        : item?.durationSec == null ? "待查" : formatDuration(item.durationSec)}</b>
+                      {!comparisonPending && verdict?.status === "fail" && (rule.metric === "distanceM" ? " · 超距" : " · 超时")}
                       {!comparisonPending && verdict?.status === "unknown" && item?.durationSec != null && " · 待确认"}
                     </span>;
                   })}</span>
@@ -423,7 +539,7 @@ export function App() {
                 routes={selected} trip={localTrip} onTrip={setTrip} />}
             </div>}
             {error && <div className="error-banner" role="alert"><span>{error}</span><button onClick={retry}>重试</button></div>}
-            <MapWorkspace trip={localTrip} comparison={visible} walking={walking}
+            {view === "地图" && visible && <MapWorkspace trip={localTrip} comparison={visible} walking={walking}
               requirements={requirements}
               selection={{ ...mapSelection, home: current?.homeId ?? "all", selectedRouteId: route?.id ?? null }}
               selectedHomes={homes} workplace={workplace} busy={calculating}
@@ -440,7 +556,7 @@ export function App() {
                     <b>{formatDuration(route.durationSec)}</b>
                   </div>
                   <p>{comparisonPending ? "正在更新" : getVerdictLabel(getVerdict(visible, current.homeId, activeRequirement.id))}
-                    {activeRequirement.required && ` · 上限 ${activeRequirement.maxValue / 60} 分钟`}
+                    {activeRequirement.required && ` · 上限 ${threshold(activeRequirement)}`}
                     {route.distanceM != null && ` · 全程 ${route.distanceM} 米`}
                     {route.mode === "transit" && route.walkingM != null && ` · 步行 ${route.walkingM} 米`}
                     {route.transfers != null && ` · 换乘 ${route.transfers} 次`}
@@ -463,16 +579,18 @@ export function App() {
                 </div> : <p>尚未规划该路线。<button onClick={() => void compare()}>补查路线</button></p>}
                 <CommunityReviews key={"review-" + current.homeId} homeId={current.homeId} />
               </div>}
-            </MapWorkspace>
-            <details className="usage-explanation">
+            </MapWorkspace>}
+            {comparison && <><details className="usage-explanation">
               <summary>结果如何计算</summary>
+              <p>综合评分由通勤（60 分）与配套（40 分）相加。配套最全按直线 800 米内有记录的超市、菜市场、地铁站、公园类别数排序。卡片展示直线距离，必选配套按规划的步行路线判断。</p>
               <p>通勤按所选公交或步行方式规划；每个小区按选定类别搜索 5 公里内的设施，优先检查最近的 3 个，再取其中有路线结果且步行时间最短的一条。</p>
-              <p>时间缺失或端点未确认时，必选项标为“待核实”。缺少路线几何时，地图不绘制直线代替路线。行政区与地点选择只在当前页面内存中保留，不会保存到服务端。</p>
+              <p>时间或所需路程缺失、端点未确认时，必选项标为“待核实”。缺少路线几何时，地图不绘制直线代替路线。最近搜索词保存在本机，可在搜索框下清空。</p>
             </details>
-            <footer className="page-footer"><p>路线时间是高德规划结果，受查询时刻、地点点位和路线服务返回情况影响。</p></footer>
-          </div>
+            <footer className="page-footer"><p>路线时间是高德规划结果，受查询时刻、地点点位和路线服务返回情况影响。</p></footer></>}
+          </div>}
         </div>
       </main>
+      {comparison && <CompareBar picks={picks} scores={scores} toggle={togglePick} />}
     </div>
   );
 }
@@ -514,28 +632,39 @@ function CommunityReviews({ homeId }: { homeId: string }) {
   </details>;
 }
 
-function RequirementLimitControl({ requirement, walking, disabled, onLimitChange, onRequiredChange, onRemove }: {
+function RequirementLimitControl({ requirement, walking, disabled, onMode, onLimitChange, onRequiredChange, onRemove }: {
   walking: boolean;
+  onMode: (walk: boolean) => void;
   onRemove: () => void;
   requirement: Requirement;
   disabled: boolean;
-  onLimitChange: (maxValue: number) => void;
+  onLimitChange: (maxValue: number, metric: Requirement["metric"]) => void;
   onRequiredChange: (required: boolean) => void;
 }) {
-  const label = requirementLabel(requirement.category);
-  const minutes = requirement.maxValue / 60;
-
-  return <div className="limit-control">
-    <label htmlFor={requirement.id}><Icon name={requirement.category === "commute" && walking ? "walk" : requirement.category} />{label}</label>
-    <span>≤ <input id={requirement.id} type="number" min="1" max="120" disabled={disabled}
-      key={minutes} defaultValue={minutes} onBlur={event => {
-        const value = event.currentTarget.valueAsNumber;
-        if (Number.isInteger(value) && value > 0 && value <= 120) onLimitChange(value * 60);
-        else event.currentTarget.value = String(minutes);
-      }} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} /> 分钟</span>
-    <button role="switch" aria-label={`将${label}设为必须条件`} disabled={disabled} aria-checked={requirement.required}
-      onClick={() => onRequiredChange(!requirement.required)}>{requirement.required ? "✓ 必须" : "仅对比"}</button>
-    {requirement.category !== "commute" &&
-      <button disabled={disabled} aria-label={`移除${label}`} onClick={onRemove}>×</button>}
+  const { category, required, metric, maxValue } = requirement;
+  const commute = category === "commute";
+  const label = commute ? "通勤" : places[category];
+  const unit = metric === "distanceM" ? 1 : 60;
+  const value = maxValue / unit;
+  return <div className="rule">
+    <div className="rule-row">
+      <strong><Icon name={commute && walking ? "walk" : category} />{label}</strong>
+      {commute ? <div className="mode-picker" aria-label="通勤方式">
+        {[true, false].map(walk => <button key={String(walk)} disabled={disabled}
+          aria-pressed={walking === walk} onClick={() => onMode(walk)}>{walk ? "步行" : "公交"}</button>)}
+      </div> : null}
+      {(!commute || metric === "distanceM") && <label>≤ <input type="number" aria-label={label + "上限"} min={1} max={unit === 1 ? 5000 : 120}
+        key={metric + maxValue} defaultValue={value} onBlur={event => {
+          if (event.currentTarget.validity.valid && event.currentTarget.valueAsNumber > 0) onLimitChange(event.currentTarget.valueAsNumber * unit, metric);
+          else event.currentTarget.value = String(value);
+        }} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} />{unit === 1 ? "m" : "分钟"}</label>}
+      <button role="switch" aria-label={`将${label}设为必须条件`} disabled={disabled} aria-checked={required}
+        onClick={() => onRequiredChange(!required)}>{required ? "✓ 必须" : "仅对比"}</button>
+      {!commute && <button disabled={disabled} aria-label={`移除${label}`} onClick={onRemove}>×</button>}
+    </div>
+    {commute && metric === "distanceM" && <small>按步行路线距离筛选。选择下方分钟数可改为限时，切换公交默认 30 分钟。</small>}
+    {commute && <div className="presets">{[15, 30, 45, 60].map(minutes =>
+      <button key={minutes} disabled={disabled} aria-pressed={metric === "durationSec" && minutes === value}
+        onClick={() => onLimitChange(minutes * 60, "durationSec")}>{minutes} 分钟</button>)}</div>}
   </div>;
 }

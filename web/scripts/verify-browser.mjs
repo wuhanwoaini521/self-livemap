@@ -22,23 +22,8 @@ page.on("console", message => {
 });
 page.on("pageerror", error => browserErrors.push(error.message));
 
-async function selectAreaOption(selector, preferredText) {
-  const options = page.locator(`${selector} option`);
-  await page.waitForFunction(selectorText => {
-    const select = document.querySelector(selectorText);
-    return select instanceof HTMLSelectElement && select.options.length > 1;
-  }, selector, { timeout: 20000 });
-  const values = await options.evaluateAll(items => items.map(item => ({
-    value: item.value,
-    label: item.textContent?.trim() ?? "",
-  })).filter(item => item.value));
-  const chosen = values.find(item => item.label.includes(preferredText)) ?? values[0];
-  assert.ok(chosen, `expected an option for ${selector}`);
-  await page.locator(selector).selectOption(chosen.value);
-}
-
 async function searchAndSelect(inputLabel, buttonLabel, keyword, resultIncludes) {
-  await page.getByRole("textbox", { name: inputLabel, exact: true }).fill(keyword);
+  await page.getByRole("searchbox", { name: inputLabel, exact: true }).fill(keyword);
   await page.getByRole("button", { name: buttonLabel }).click();
   const results = page.locator(".place-results button");
   await results.first().waitFor({ timeout: 20000 });
@@ -58,7 +43,7 @@ try {
   await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
   await page.getByRole("heading", { name: "一个工作地，多个小区怎么选？" }).waitFor();
   await page.waitForFunction(() => {
-    const status = document.querySelector("[data-testid='map-provider-status']")?.getAttribute("data-status");
+    const status = document.querySelector(".location-picker")?.getAttribute("data-search-status");
     return ["not-configured", "ready", "error"].includes(status ?? "");
   }, { timeout: 30000 });
   await page.screenshot({ path: join(artifactsDir, "home.png") });
@@ -67,15 +52,21 @@ try {
   const mapConfig = await mapConfigResponse.json();
 
   if (mapConfig.enabled) {
-    await selectAreaOption('select[aria-label="省份"]', "辽宁省");
-    await selectAreaOption('select[aria-label="城市"]', "大连市");
-    await selectAreaOption('select[aria-label="区域"]', "甘井子区");
+    assert.equal(await page.locator(".location-picker select, .location-picker :disabled, .recommendation-run-button, a[href='#map-title']").count(), 0);
+    await page.screenshot({ path: join(artifactsDir, "first-visit.png") });
     await searchAndSelect("工作地", "搜索工作地", "大连海事大学", "大连海事大学");
+    await page.getByRole("button", { name: "修改", exact: true }).click();
     assert.equal(await page.getByRole("button", { name: "步行", exact: true }).getAttribute("aria-pressed"), "true");
-    assert.equal(await page.locator(".limit-control").count(), 1);
+    assert.equal(await page.locator(".rule-row").count(), 1);
     await page.locator(".recommendation-run-button").waitFor({ timeout: 30000 });
     assert.ok(await page.locator(".recommendation-list li").count() >= 2, "workplace selection should recommend nearby community POIs");
-    await page.getByRole("button", { name: "按当前条件筛选附近小区" }).click();
+    await page.getByRole("button", { name: "收起", exact: true }).click();
+    await page.screenshot({ path: join(artifactsDir, "selected.png") });
+    await page.getByRole("button", { name: "查看附近小区" }).click();
+    await page.locator(".result-card").first().waitFor({timeout: 60000});
+    await page.waitForFunction(() => !document.querySelector(".result-list")?.innerText.includes("查询中"), null, {timeout: 65000});
+    await page.screenshot({path: join(artifactsDir, "ranked.png")});
+    await page.getByRole("button", {name:"地图",exact:true}).click();
     await page.locator(".home-info").waitFor({ timeout: 60000 });
     await page.locator('.life-panel[aria-busy="false"]').waitFor({ timeout: 85000 });
     console.log("Nearby groups with results", await page.locator(".life-groups button:enabled").count());
@@ -100,6 +91,7 @@ try {
     await page.getByRole("button", { name: "返回筛选路线", exact: true }).click();
     await nearby.click();
 
+    await page.getByRole("button", { name: "修改", exact: true }).click();
     const evaluateBeforeFilterChange = apiRequests.evaluate;
     const selectedBefore = await page.locator(".selected-home-list li").count();
     const filterEvaluation = page.waitForResponse(response => response.url().endsWith("/api/v1/evaluate") && response.request().method() === "POST");
@@ -149,7 +141,7 @@ try {
       return ["amap.com", "autonavi.com", "amapauto.com"].some(domain => hostname === domain || hostname.endsWith(`.${domain}`));
     }), "configured map should request resources only from AMap domains");
   } else {
-    assert.equal(await page.getByTestId("map-provider-status").getAttribute("data-status"), "not-configured");
+    assert.equal(await page.locator(".location-picker").getAttribute("data-search-status"), "not-configured");
     assert.deepEqual(externalRequests, [], "unconfigured map should not contact external services");
   }
   assert.deepEqual(browserErrors, [], "the page should not emit browser console errors");

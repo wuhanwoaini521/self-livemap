@@ -1,5 +1,5 @@
 import { places } from "./types";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { AmapCanvas, type AMapStatus } from "./AmapCanvas";
 import type { ReactNode } from "react";
 import type { LocalTrip } from "./Neighborhood";
@@ -31,14 +31,6 @@ export function MapWorkspace({ trip, comparison, requirements, selection, onChan
   );
   const [mapStatus, setMapStatus] = useState<AMapStatus>("checking");
 
-  const [showMap, setShowMap] = useState(false);
-  const welcome = !workplace && !selectedHomes.length && !showMap;
-  useEffect(() => {
-    const reveal = () => { setShowMap(window.location.hash === "#map-title"); };
-    window.addEventListener("hashchange", reveal);
-    reveal();
-    return () => window.removeEventListener("hashchange", reveal);
-  }, []);
   const mapStatusLabel = mapStatus === "ready"
     ? "高德地图已连接"
     : mapStatus === "loading" || mapStatus === "checking"
@@ -47,7 +39,7 @@ export function MapWorkspace({ trip, comparison, requirements, selection, onChan
         ? "高德地图连接失败"
         : "高德地图待配置";
   return (
-    <section className={welcome ? "map-workspace welcome" : "map-workspace"} id="map-title" aria-label={heading}>
+    <section className="map-workspace" id="map-title" aria-label={heading}>
       <div className="map-toolbar">
         <div className="map-toolbar-leading">
           <div className="map-title-group">
@@ -76,10 +68,6 @@ export function MapWorkspace({ trip, comparison, requirements, selection, onChan
           onChange({ home: id, selectedRouteId: null });
           requestAnimationFrame(() => document.querySelector(".home-strip [aria-pressed=true]")?.scrollIntoView({ block: "nearest", inline: "center" }));
         }} scene={scene} onStatusChange={setMapStatus} />
-        {welcome && mapStatus === "ready" && <div className="welcome-story">
-          <h2>上班近一点，<br />生活也方便。</h2>
-          <p>选好工作地，看看附近 5 公里内<br />哪些小区符合你的日常。</p>
-        </div>}
         <div className="map-context">
           <span className="map-context-status" data-testid="map-provider-status" data-status={mapStatus}>{mapStatusLabel}</span>
         </div>

@@ -11,15 +11,10 @@ export interface AMapPointLike {
 
 export type AMapPoint = AMapCoordinate | AMapPointLike;
 
-export interface AMapDistrict {
-  adcode?: string;
-  citycode?: string;
-  name?: string;
-  level?: string;
-  districtList?: AMapDistrict[];
-}
-
 export interface AMapPoi {
+  cityname?: string;
+  pname?: string;
+  adname?: string;
   id?: string;
   name?: string;
   address?: string | string[];
@@ -32,7 +27,6 @@ export interface AMapPoi {
 }
 
 export interface AMapSearchResult {
-  districtList?: AMapDistrict[];
   poiList?: { pois?: AMapPoi[] };
   pois?: AMapPoi[];
 }
@@ -75,6 +69,7 @@ export interface AMapMapInstance {
   addControl(control: unknown): void;
   clearMap(): void;
   destroy(): void;
+  on(event: "click", handler: (event: { lnglat: AMapPointLike }) => void): void;
   on(event: "complete", handler: () => void): void;
   setFitView(
     overlays?: AMapOverlay[],
@@ -92,9 +87,6 @@ export interface AMapSdk {
   Polyline: new (options: Record<string, unknown>) => AMapOverlay;
   Circle: new (options: Record<string, unknown>) => AMapOverlay;
   LngLat: new (lng: number, lat: number) => AMapPointLike;
-  DistrictSearch: new (options: Record<string, unknown>) => {
-    search(keyword: string, callback: AMapSearchCallback): void;
-  };
   PlaceSearch: new (options: Record<string, unknown>) => {
     search(keyword: string, callback: AMapSearchCallback): void;
     searchNearBy(keyword: string, center: AMapPointLike, radius: number, callback: AMapSearchCallback): void;
@@ -163,7 +155,6 @@ export async function loadAMap(config: AMapJsApiConfig): Promise<AMapSdk> {
       plugins: [
         "AMap.Scale",
         "AMap.ToolBar",
-        "AMap.DistrictSearch",
         "AMap.PlaceSearch",
         "AMap.Transfer",
         "AMap.Walking",

@@ -49,7 +49,7 @@ export interface Evidence {
 export interface Requirement {
   id: string;
   category: Category;
-  metric: "durationSec";
+  metric: "durationSec" | "distanceM";
   maxValue: number;
   required: boolean;
 }

@@ -38,15 +38,46 @@ async function postJson<T>(
   return (await response.json()) as T;
 }
 
-export function reevaluateComparison(
+export async function reevaluateComparison(
   homeIds: string[],
   evidence: Evidence[],
   requirements: Requirement[],
   signal?: AbortSignal,
 ): Promise<ComparisonResponse> {
-  return postJson(
-    "/api/v1/evaluate",
-    { homeIds, requirements, evidence },
-    signal,
+  // Keep the API's seconds-only contract. Distance filters use the returned walking evidence.
+  const timeRules = requirements.filter(rule => rule.metric === "durationSec");
+  // The API requires a commute entry. Exclude its time from filtering when the user chose meters.
+  const walkingLimit = requirements.find(rule => rule.category === "commute" && rule.metric === "distanceM");
+  if (walkingLimit) {
+    timeRules.unshift({ ...walkingLimit, metric: "durationSec", required: false, maxValue: 0 });
+  }
+  const result = await postJson<ComparisonResponse>(
+    "/api/v1/evaluate", { homeIds, requirements: timeRules, evidence }, signal,
   );
+  const distances = requirements.filter(rule => rule.metric === "distanceM");
+  if (!distances.length) return result;
+  if (walkingLimit) result.verdicts = result.verdicts.filter(v => v.requirementId !== walkingLimit.id);
+  const required = requirements.some(rule => rule.required);
+  for (const home of result.homes) {
+    for (const rule of distances) {
+      const route = result.evidence.find(item => item.homeId === home.homeId && item.category === rule.category);
+      const known = route && !route.errorCode && route.mode === "walking" &&
+        route.origin.entranceConfirmed && route.destination.entranceConfirmed;
+      const meters = known ? route.distanceM : null;
+      const status = !rule.required ? "not_required" : meters == null ? "unknown"
+        : meters <= rule.maxValue ? "pass" : "fail";
+      result.verdicts.push({ homeId: home.homeId, requirementId: rule.id, status,
+        evidenceIds: route ? [route.id] : [], reasonCode: "walking_distance_" + status });
+    }
+    const statuses = result.verdicts.filter(item => item.homeId === home.homeId).map(item => item.status);
+    home.status = statuses.includes("fail") ? "not_met" : statuses.includes("unknown") ? "needs_review"
+      : required ? "meets_requirements" : "comparison_only";
+  }
+  const met = result.homes.filter(home => home.status === "meets_requirements").length;
+  const two = result.homes.length === 2;
+  result.overallStatus = !required ? "comparison_only"
+    : result.homes.some(home => home.status === "needs_review") ? "needs_review"
+    : met === 0 ? (two ? "both_not_met" : "none_meet")
+    : met === result.homes.length ? (two ? "both_meet" : "all_meet") : "some_meet";
+  return result;
 }

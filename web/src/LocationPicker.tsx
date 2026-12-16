@@ -1,15 +1,15 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { wgs84togcj02 } from "coordtransform";
 import { fetchAMapJsApiConfig } from "./api";
 import {
   loadAMap,
-  type AMapDistrict,
   type AMapPoi,
-  type AMapSearchResult,
   type AMapSdk,
 } from "./amap";
 import type { LocationRef } from "./types";
 
 interface Props {
+  preview: boolean;
   workplace: LocationRef | null;
   homes: LocationRef[];
   onWorkplaceChange: (location: LocationRef | null) => void;
@@ -18,6 +18,8 @@ interface Props {
   onCompare: () => void;
   onRecommend: (locations: LocationRef[]) => void;
   comparing: boolean;
+  pendingRoutes: boolean;
+  reviewing: boolean;
   error: string | null;
 }
 
@@ -25,15 +27,22 @@ interface SearchState {
   results: AMapPoi[];
   loading: boolean;
   error: string | null;
-  searched: boolean;
 }
 
 const MAX_HOMES = 20;
 const MAX_RECOMMENDATIONS = 20;
 const NEIGHBORHOOD_SEARCH_RADIUS_M = 5000;
 
-function districtOptions(result: AMapSearchResult): AMapDistrict[] {
-  return result.districtList?.[0]?.districtList ?? [];
+const HISTORY_KEY = "livemap.recentQueries";
+function recentQueries(): string[] {
+  try {
+    const value = JSON.parse(localStorage.getItem(HISTORY_KEY) ?? "[]");
+    return Array.isArray(value) ? value.filter(item => typeof item === "string").slice(0, 3) : [];
+  } catch { return []; }
+}
+
+function cityName(poi: AMapPoi) {
+  return String(poi.cityname || "") || String(poi.pname || "");
 }
 
 function toCoordinate(point: AMapPoi["location"] | AMapPoi["entr_location"]): [number, number] | null {
@@ -61,39 +70,60 @@ function fullAddress(poi: AMapPoi): string {
 }
 
 function formatPoiDistance(value: AMapPoi["distance"]): string {
+  if (value == null || value === "") return "距离待查";
   const meters = Number(value);
   if (!Number.isFinite(meters)) return "附近";
   return meters >= 1000 ? `${(meters / 1000).toFixed(1)} 公里直线` : `${Math.round(meters)} 米直线`;
 }
 
 function usePlaceSearch(sdk: AMapSdk | null, regionCode: string | undefined) {
-  const [state, setState] = useState<SearchState>({ results: [], loading: false, error: null, searched: false });
+  const [state, setState] = useState<SearchState>({ results: [], loading: false, error: null });
 
-  const search = (query: string) => {
-    if (!sdk || !regionCode || !query.trim()) return;
-    setState({ results: [], loading: true, error: null, searched: false });
+  const version = useRef(0);
+  const activeQuery = useRef("");
+  const debounce = useRef<number | undefined>(undefined);
+  useEffect(() => () => { window.clearTimeout(debounce.current); version.current++; }, []);
+  const clear = () => {
+    window.clearTimeout(debounce.current);
+    activeQuery.current = "";
+    version.current++;
+    setState({ results: [], loading: false, error: null });
+  };
+  function search(query: string) {
+    window.clearTimeout(debounce.current);
+    if (query.trim() && query.trim() === activeQuery.current) return;
+    const token = ++version.current;
+    const fail = (error: string) => {
+      if (token !== version.current) return;
+      activeQuery.current = "";
+      setState({ results: [], loading: false, error });
+    };
+    if (!sdk) return; // The picker owns the shared connection status.
+    if (!query.trim()) return fail("请先输入地点名称。");
+    activeQuery.current = query.trim();
+    setState({ results: [], loading: true, error: null });
+    const timer = window.setTimeout(() => {
+      if (token !== version.current) return;
+      fail("搜索超时，请重试。");
+      version.current++;
+    }, 15000);
     const searcher = new sdk.PlaceSearch({
-      city: regionCode,
-      citylimit: true,
-      pageSize: 8,
-      extensions: "all",
+      city: regionCode || "全国", citylimit: Boolean(regionCode), pageSize: 8, extensions: "all",
     });
     searcher.search(query.trim(), (status, result) => {
-      const pois = result.poiList?.pois ?? result.pois ?? [];
-      if (status !== "complete") {
-        setState({ results: [], loading: false, error: "地点搜索暂时失败，请调整关键词后重试。", searched: true });
-        return;
-      }
-      setState({
-        results: pois.filter(poi => toCoordinate(poi.location) !== null),
-        loading: false,
-        error: null,
-        searched: true,
-      });
+      window.clearTimeout(timer);
+      if (token !== version.current) return;
+      if (status !== "complete") return fail("没找到地点，请加上城市名再搜索。");
+      const results = (result.poiList?.pois ?? result.pois ?? []).filter(poi => poi.name && toCoordinate(poi.location));
+      if (!results.length) activeQuery.current = "";
+      setState({ results, loading: false, error: results.length ? null : "没找到地点，请加上城市名再搜索。" });
     });
-  };
-
-  return { ...state, search, clear: () => setState({ results: [], loading: false, error: null, searched: false }) };
+  }
+  function suggest(query: string) {
+    clear();
+    if (query.trim()) debounce.current = window.setTimeout(() => search(query), 380);
+  }
+  return { ...state, search, suggest, clear };
 }
 
 function locationFromPoi(poi: AMapPoi, cityCode: string | undefined): LocationRef | null {
@@ -103,7 +133,7 @@ function locationFromPoi(poi: AMapPoi, cityCode: string | undefined): LocationRe
   return {
     id: poi.id || `${coordinate[0]},${coordinate[1]}`,
     label: poi.name,
-    cityCode: poi.citycode || cityCode || null,
+    cityCode: String(poi.citycode || "") || cityCode || null,
     lng: coordinate[0],
     lat: coordinate[1],
     entranceSource: "amap",
@@ -119,31 +149,31 @@ export function LocationPicker({
   children,
   onCompare,
   onRecommend,
-  comparing,
+  comparing, pendingRoutes, reviewing, preview,
   error,
 }: Props) {
   const [sdk, setSdk] = useState<AMapSdk | null>(null);
-  const [mapReady, setMapReady] = useState(false);
-  const [districtError, setDistrictError] = useState<string | null>(null);
-  const [provinces, setProvinces] = useState<AMapDistrict[]>([]);
-  const [cities, setCities] = useState<AMapDistrict[]>([]);
-  const [districts, setDistricts] = useState<AMapDistrict[]>([]);
-  const [provinceCode, setProvinceCode] = useState("");
-  const [cityCode, setCityCode] = useState("");
-  const [districtCode, setDistrictCode] = useState("");
+  const [unconfigured, setUnconfigured] = useState(false);
+  const [connectionError, setConnectionError] = useState("");
+  const [recent, setRecent] = useState(recentQueries);
+  const [city, setCity] = useState("");
+  const [locating, setLocating] = useState(false);
+  const [positionError, setPositionError] = useState("");
+  const locateVersion = useRef(0);
+  const [picking, setPicking] = useState(false);
+  const [manual, setManual] = useState(false);
   const [workQuery, setWorkQuery] = useState("");
   const [homeQuery, setHomeQuery] = useState("");
   const [recommendedNeighborhoods, setRecommendedNeighborhoods] = useState<AMapPoi[]>([]);
   const [recommendationsLoading, setRecommendationsLoading] = useState(false);
   const [recommendationsError, setRecommendationsError] = useState<string | null>(null);
-  const regionCode = districtCode || cityCode;
-  const workSearch = usePlaceSearch(sdk, regionCode || undefined);
-  const homeSearch = usePlaceSearch(sdk, regionCode || undefined);
-  const selectedCity = useMemo(() => cities.find(item => item.adcode === cityCode), [cities, cityCode]);
-  const canCompare = Boolean(workplace && homes.length >= 2 && homes.length <= MAX_HOMES && regionCode);
+  const regionCode = workplace?.cityCode || undefined;
+  const workSearch = usePlaceSearch(sdk, undefined);
+  const homeSearch = usePlaceSearch(sdk, workplace ? regionCode || city : undefined);
+  const canCompare = homes.length >= 2 && homes.length <= MAX_HOMES;
 
   useEffect(() => {
-    if (!sdk || !workplace || workplace.lng === null || workplace.lat === null || !regionCode) {
+    if (!sdk || !workplace || workplace.lng === null || workplace.lat === null) {
       setRecommendedNeighborhoods([]);
       setRecommendationsLoading(false);
       setRecommendationsError(null);
@@ -154,21 +184,29 @@ export function LocationPicker({
     setRecommendedNeighborhoods([]);
     setRecommendationsLoading(true);
     setRecommendationsError(null);
+    const timer = window.setTimeout(() => {
+      active = false;
+      setRecommendationsLoading(false);
+      setRecommendationsError("附近小区检索超时，请手动添加或重新选择工作地。");
+    }, 15000);
     const searcher = new sdk.PlaceSearch({
-      city: regionCode,
-      citylimit: true,
+      city: regionCode || "全国",
+      citylimit: Boolean(regionCode),
       type: "商务住宅",
       pageSize: 20,
       extensions: "all",
     });
     searcher.searchNearBy("小区", new sdk.LngLat(workplace.lng, workplace.lat), NEIGHBORHOOD_SEARCH_RADIUS_M, (status, result) => {
       if (!active) return;
+      window.clearTimeout(timer);
       if (status !== "complete") {
         setRecommendationsError("附近小区检索失败，可以继续手动搜索小区。");
         setRecommendationsLoading(false);
         return;
       }
-      const candidates = (result.poiList?.pois ?? result.pois ?? [])
+      const nearby = result.poiList?.pois ?? result.pois ?? [];
+      if (workplace.id === "current-position" || workplace.id === "map-point") setCity(nearby.map(cityName).find(Boolean) ?? "");
+      const candidates = nearby
         .filter(poi => Boolean(poi.name && toCoordinate(poi.location)))
         .filter(poi => poi.id !== workplace.id && (/小区/.test(poi.name ?? "") || /住宅区|住宅小区/.test(poi.type ?? "")))
         .sort((left, right) => Number(left.distance ?? Number.POSITIVE_INFINITY) - Number(right.distance ?? Number.POSITIVE_INFINITY))
@@ -177,7 +215,7 @@ export function LocationPicker({
       setRecommendationsLoading(false);
     });
 
-    return () => { active = false; };
+    return () => { active = false; window.clearTimeout(timer); };
   }, [regionCode, sdk, workplace?.id, workplace?.lat, workplace?.lng]);
 
   useEffect(() => {
@@ -189,88 +227,71 @@ export function LocationPicker({
       })
       .then(loadedSdk => {
         if (!active) return;
-        if (!loadedSdk) return;
+        if (!loadedSdk) {
+          setUnconfigured(true);
+          setConnectionError("高德地图未配置，暂时无法搜索地点。");
+          return;
+        }
         setSdk(loadedSdk);
-        setMapReady(true);
       })
       .catch(() => {
-        if (active) setMapReady(false);
+        if (active) setConnectionError("高德地图连接失败，请刷新后重试。");
       });
     return () => {
       active = false;
     };
   }, []);
 
+  // Catch input entered before the map SDK finished loading.
   useEffect(() => {
-    if (!sdk) return;
-    const searcher = new sdk.DistrictSearch({ level: "country", subdistrict: 1, extensions: "base" });
-    searcher.search("中国", (status, result) => {
-      if (status !== "complete") {
-        setDistrictError("暂时无法读取行政区，请检查高德地图配置和网络。 ");
-        return;
-      }
-      setProvinces(districtOptions(result));
-    });
+    if (sdk && workQuery.trim()) workSearch.suggest(workQuery);
   }, [sdk]);
 
-  const clearSelectedPlaces = () => {
-    onWorkplaceChange(null);
-    onHomesChange([]);
-    setWorkQuery("");
-    setHomeQuery("");
-    workSearch.clear();
-    homeSearch.clear();
+  const changeQuery = (value: string, suggest = false) => {
+    setPicking(false);
+    locateVersion.current++;
+    setPositionError("");
+    setLocating(false);
+    setWorkQuery(value);
+    if (suggest && sdk) workSearch.suggest(value);
+    else workSearch.clear();
   };
 
-  const loadChildren = (keyword: string, level: string, done: (items: AMapDistrict[]) => void) => {
+  function locate() {
+    changeQuery("");
     if (!sdk) return;
-    setDistrictError(null);
-    const searcher = new sdk.DistrictSearch({ level, subdistrict: 1, extensions: "base" });
-    searcher.search(keyword, (status, result) => {
-      if (status !== "complete") {
-        setDistrictError("行政区查询暂时失败，请重新选择上一级区域。 ");
-        done([]);
-        return;
-      }
-      done(districtOptions(result));
-    });
-  };
-
-  const changeProvince = (value: string) => {
-    clearSelectedPlaces();
-    setProvinceCode(value);
-    setCityCode("");
-    setDistrictCode("");
-    setCities([]);
-    setDistricts([]);
-    const province = provinces.find(item => item.adcode === value);
-    if (province) loadChildren(province.name || "", "province", setCities);
-  };
-
-  const changeCity = (value: string) => {
-    clearSelectedPlaces();
-    setCityCode(value);
-    setDistrictCode("");
-    setDistricts([]);
-    const city = cities.find(item => item.adcode === value);
-    if (city) loadChildren(city.name || "", "city", setDistricts);
-  };
-
-  const changeDistrict = (value: string) => {
-    clearSelectedPlaces();
-    setDistrictCode(value);
-  };
+    const token = locateVersion.current;
+    setLocating(true);
+    const fail = () => {
+      if (token !== locateVersion.current) return;
+      setLocating(false);
+      setPositionError("无法定位，请允许浏览器定位或直接搜索工作地。");
+    };
+    if (!navigator.geolocation) return fail();
+    navigator.geolocation.getCurrentPosition(({ coords }) => {
+      if (token !== locateVersion.current) return;
+      const [lng, lat] = wgs84togcj02(coords.longitude, coords.latitude);
+      setCity("");
+      setLocating(false);
+      onWorkplaceChange({ id: "current-position", label: "当前位置", cityCode: null,
+        lng, lat, entranceSource: "amap", entranceConfirmed: false });
+    }, fail, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
+  }
 
   const setWorkplaceFromPoi = (poi: AMapPoi) => {
-    const location = locationFromPoi(poi, selectedCity?.citycode);
+    const location = locationFromPoi(poi, undefined);
     if (!location) return;
+    const keyword = workQuery.trim();
+    const next = [keyword, ...recent.filter(item => item !== keyword)].slice(0, 3);
+    setRecent(next);
+    try { localStorage.setItem(HISTORY_KEY, JSON.stringify(next)); } catch { /* memory only */ }
+    setCity(cityName(poi));
+    changeQuery("");
     onWorkplaceChange(location);
-    setWorkQuery("");
-    workSearch.clear();
   };
 
   const addHomeFromPoi = (poi: AMapPoi) => {
-    const location = locationFromPoi(poi, selectedCity?.citycode);
+    const location = locationFromPoi(poi, regionCode);
     if (!location || homes.length >= MAX_HOMES || homes.some(home => home.id === location.id)) return;
     onHomesChange([...homes, location]);
     setHomeQuery("");
@@ -280,7 +301,7 @@ export function LocationPicker({
   const recommendedHomesForComparison = () => {
     const uniqueHomes = new Map(homes.map(home => [home.id, home]));
     for (const poi of recommendedNeighborhoods) {
-      const location = locationFromPoi(poi, selectedCity?.citycode);
+      const location = locationFromPoi(poi, regionCode);
       if (location && !uniqueHomes.has(location.id)) uniqueHomes.set(location.id, location);
     }
     return [...uniqueHomes.values()].slice(0, Math.min(MAX_HOMES, homes.length + 5));
@@ -288,75 +309,70 @@ export function LocationPicker({
 
   const nextHomes = recommendedHomesForComparison();
   const newCount = nextHomes.length - homes.length;
-  const searchLabel = newCount === 0 ? "已加入全部可选小区"
-    : homes.length ? `继续筛选附近小区（新增 ${newCount} 个）` : "按当前条件筛选附近小区";
+  const searchLabel = pendingRoutes ? "补查新增配套路线" : manual ? "开始对比"
+    : homes.length ? `继续筛选附近小区（新增 ${newCount} 个）` : "查看附近小区";
   const removeHome = (id: string) => onHomesChange(homes.filter(home => home.id !== id));
 
-  return (
-    <section className="location-picker" aria-labelledby="location-picker-title">
-      <h2 id="location-picker-title" className="compact-title"><i>01</i>工作地</h2>
-      <div className="area-select-grid">
-        <label>
-          <select aria-label="省份" value={provinceCode} disabled={comparing || !mapReady || provinces.length === 0} onChange={event => changeProvince(event.currentTarget.value)}>
-            <option value="">省份</option>
-            {provinces.map(item => <option key={item.adcode} value={item.adcode}>{item.name}</option>)}
-          </select>
-        </label>
-        <label>
-          <select aria-label="城市" value={cityCode} disabled={comparing || !provinceCode || cities.length === 0} onChange={event => changeCity(event.currentTarget.value)}>
-            <option value="">城市</option>
-            {cities.map(item => <option key={item.adcode} value={item.adcode}>{item.name}</option>)}
-          </select>
-        </label>
-        <label>
-          <select aria-label="区域" value={districtCode} disabled={comparing || !cityCode || districts.length === 0} onChange={event => changeDistrict(event.currentTarget.value)}>
-            <option value="">区域</option>
-            {districts.map(item => <option key={item.adcode} value={item.adcode}>{item.name}</option>)}
-          </select>
-        </label>
-      </div>
-      {districtError && <p className="field-message" role="alert">{districtError}</p>}
-      {!mapReady && <p className="field-message">地点选择需要连接高德地图，请查看地图服务状态。</p>}
-
-      <PlaceSearchField
-        title="工作地"
-        description="选择搜索结果中的地点"
-        query={workQuery}
-        setQuery={setWorkQuery}
-        search={workSearch.search}
-        loading={workSearch.loading}
-        error={workSearch.error}
-        searched={workSearch.searched}
-        results={workSearch.results}
-        selected={workplace}
-        onSelect={setWorkplaceFromPoi}
-        onClear={() => { onWorkplaceChange(null); workSearch.clear(); }}
-        onConfirm={() => workplace && onWorkplaceChange({ ...workplace, entranceSource: "user", entranceConfirmed: true })}
-        disabled={!regionCode || !sdk || comparing}
-        buttonLabel="搜索工作地"
-      />
-
+  return (<>
+    <aside className="filter-sidebar" aria-label="地点选择与生活半径筛选">
+    <section className="location-picker" aria-label="工作地与筛选条件"
+      data-search-status={sdk ? "ready" : unconfigured ? "not-configured" : connectionError ? "error" : "loading"}>
+      {preview && <h2 id="location-picker-title" className="compact-title"><i>01</i>选择工作地</h2>}
+      {workplace ? preview && <div className="work-tags">
+        <div><strong>{workplace.label}</strong>
+          <small>{city && <span>{city}</span>} {workplace.entranceConfirmed ? "路线终点已确认" : "请核对路线终点"}</small>
+        </div>
+        {preview && !comparing && <button aria-label="重新选择地点" onClick={() => onWorkplaceChange(null)}>更换</button>}
+        {!workplace.entranceConfirmed && !comparing && <button onClick={() => onWorkplaceChange({ ...workplace, entranceSource: "user", entranceConfirmed: true })}>确认点位</button>}
+      </div> : <>
+        <PlaceSearchField title="工作地" query={workQuery} setQuery={(value, composing) => changeQuery(value, !composing)} search={workSearch.search}
+          loading={workSearch.loading} error={connectionError || positionError || workSearch.error} results={workSearch.results} onSelect={setWorkplaceFromPoi}
+          buttonLabel="搜索工作地" onLocate={locate} locating={locating} />
+        {!sdk && !connectionError && <small role="status">正在连接高德地图…</small>}
+        <div className="fallback-links">
+          <span>找不到工作地？</span>
+          <button aria-expanded={picking} onClick={() => {
+            changeQuery("");
+            setPicking(!picking);
+          }}>{picking ? "收起地图" : "在地图上选点"}</button> /
+          <button aria-expanded={manual} onClick={() => {
+            changeQuery("");
+            setManual(!manual);
+            if (!manual) requestAnimationFrame(() => document.getElementById("home-search")?.focus());
+          }}>{manual ? "收起手动选择" : "手动选小区"}</button>
+        </div>
+        {picking && sdk && <PointPicker sdk={sdk} onPick={point => {
+          changeQuery("");
+          setCity("");
+          onWorkplaceChange(point);
+        }} />}
+        {!picking && !workSearch.results.length && !workSearch.loading && <>
+          {[recent, ["大连海事大学", "北京中关村", "上海张江高科"].filter(item => !recent.includes(item))].map((items, index) => items.length > 0 &&
+            <div key={index} className="search-terms">
+              <span>{index ? "试试" : "最近搜索"}</span>
+              {items.map(term => <button key={term} onClick={() => { changeQuery(term); workSearch.search(term); }}>{term}</button>)}
+              {!index && <button onClick={() => {
+                setRecent([]);
+                try { localStorage.removeItem(HISTORY_KEY); } catch { /* memory only */ }
+              }}>清空</button>}
+            </div>)}
+        </>}
+      </>}
       {children}
-      {!workplace && <button type="button" className="start-search" disabled>选择工作地后筛选附近小区</button>}
       {workplace && <section className="neighborhood-recommendations" aria-label="附近小区">
-        {recommendationsLoading && <p className="recommendation-status" role="status">正在查找附近小区…</p>}
-        {recommendationsError && <p className="field-message" role="alert">{recommendationsError}</p>}
-        {!recommendationsLoading && !recommendationsError && recommendedNeighborhoods.length === 0 && <p className="recommendation-status">暂未找到附近小区，可用下方搜索手动添加。</p>}
-        {recommendedNeighborhoods.length > 0 && <button
-          type="button"
-          aria-label={searchLabel}
-          className="recommendation-run-button"
-          disabled={recommendationsLoading || comparing || nextHomes.length < 2 || nextHomes.length === homes.length}
-          onClick={() => onRecommend(nextHomes)}
-        >
-          {comparing ? "正在按条件筛选…" : searchLabel}{!comparing && !homes.length && ` · 5 公里内首批 ${newCount} 个`}
-        </button>}
+        {(!preview || manual) && recommendationsLoading && <p className="recommendation-status" role="status">正在查找附近小区…</p>}
+        {(!preview || manual) && recommendationsError && <p className="field-message" role="alert">{recommendationsError}</p>}
+        {!preview && !recommendationsLoading && !recommendationsError && recommendedNeighborhoods.length === 0 && <p className="recommendation-status">暂未找到附近小区，可用下方搜索手动添加。</p>}
+        {!comparing && !reviewing && (manual || pendingRoutes ? canCompare : newCount > 0 && nextHomes.length >= 2) &&
+          <button className="recommendation-run-button" onClick={() => manual || pendingRoutes ? onCompare() : onRecommend(nextHomes)}>{searchLabel}</button>}
+        {!manual && !recommendationsLoading && nextHomes.length === 1 && <p>至少需要两个小区，请手动补充。</p>}
       </section>}
-      <details className="manual-homes">
-        <summary>手动选小区{homes.length ? ` · 已选 ${homes.length} 个` : ""}</summary>
+      {(workplace || manual) && <details className="manual-homes" open={manual} onToggle={event => setManual(event.currentTarget.open)}>
+        <summary>{!workplace ? "已选小区" : manual ? "返回附近推荐" : "手动选小区"}{homes.length ? ` · 已选 ${homes.length} 个` : ""}</summary>
+        {!workplace && <p className="location-note">可先添加 2–20 个小区，再选择工作地计算通勤。</p>}
         {recommendedNeighborhoods.length > 0 && <ul className="recommendation-list">
           {recommendedNeighborhoods.slice(0, 5).map((poi, index) => {
-            const location = locationFromPoi(poi, selectedCity?.citycode);
+            const location = locationFromPoi(poi, regionCode);
             const added = Boolean(location && homes.some(home => home.id === location.id));
             return <li key={poi.id || location?.id || `${poi.name}-${index}`}>
               <span className="recommendation-copy"><strong>{poi.name}</strong><small>{fullAddress(poi)} · {formatPoiDistance(poi.distance)}</small></span>
@@ -365,21 +381,10 @@ export function LocationPicker({
           })}
         </ul>}
 
-      <PlaceSearchField
-        title="候选小区"
-        description={`添加 2–${MAX_HOMES} 个目标小区`}
-        query={homeQuery}
-        setQuery={setHomeQuery}
-        search={homeSearch.search}
-        loading={homeSearch.loading}
-        error={homeSearch.error}
-        searched={homeSearch.searched}
-        results={homeSearch.results}
-        selected={null}
-        onSelect={addHomeFromPoi}
-        disabled={!regionCode || !sdk || comparing || homes.length >= MAX_HOMES}
-        buttonLabel="搜索并添加"
-      />
+      {!comparing && homes.length < MAX_HOMES && <PlaceSearchField title="候选小区"
+        query={homeQuery} setQuery={value => { setHomeQuery(value); homeSearch.clear(); }}
+        search={homeSearch.search} loading={homeSearch.loading} error={homeSearch.error}
+        results={homeSearch.results} selectedHomes={homes} onSelect={addHomeFromPoi} buttonLabel="搜索并添加" />}
 
       {homes.length > 0 && <ul className="selected-home-list" aria-label="已选候选小区">
         {homes.map((home, index) => <li key={home.id}>
@@ -393,77 +398,134 @@ export function LocationPicker({
       </ul>}
       {homes.length > 0 && <p className="location-note">地图点位可能在小区中心，请核对入口位置后再确认。</p>}
 
-      <button type="button" className="analyze-button" disabled={!canCompare || comparing} onClick={() => onCompare()}>
-        {comparing ? "正在计算路线…" : "开始对比"}
-      </button>
-      </details>
+      </details>}
       {error && <p className="field-message field-error" role="alert">{error}</p>}
     </section>
-  );
+    </aside>
+    {preview && <div className="comparison-main" id="results">
+      {!workplace ? <ExampleResult /> : <section className="nearby-preview" aria-live="polite">
+        <h2>{manual ? "手选小区" : "工作地附近 5 公里"}</h2>
+        {manual ? <>
+          <p>已选 {homes.length} 个小区，至少选 2 个即可对比。</p>
+          {homes.map(home => <div key={home.id}><strong>{home.label}</strong></div>)}
+        </> : recommendationsLoading ? <p>正在查找附近小区…</p>
+          : recommendationsError ? <p>{recommendationsError}</p>
+          : recommendedNeighborhoods.length ? <>
+            <p>高德返回 {recommendedNeighborhoods.length} 个候选，按直线距离预览。查看附近小区后计算通勤。</p>
+            {recommendedNeighborhoods.slice(0, 5).map((poi, index) =>
+              <div key={poi.id || index}><strong>{poi.name}</strong><span>{formatPoiDistance(poi.distance)}</span></div>)}
+          </> : <p>暂无附近小区，请更换工作地或手动添加。</p>}
+      </section>}
+    </div>}
+  </>);
 }
 
-function PlaceSearchField({
-  title,
-  description,
-  query,
-  setQuery,
-  search,
-  loading,
-  error,
-  searched,
-  results,
-  selected,
-  onSelect,
-  onClear,
-  onConfirm,
-  disabled,
-  buttonLabel,
-}: {
+function PlaceSearchField({ title, query, setQuery, search, loading, error, results, onSelect, buttonLabel, onLocate, locating, selectedHomes }: {
+  selectedHomes?: LocationRef[];
   title: string;
-  description: string;
   query: string;
-  setQuery: (value: string) => void;
+  setQuery: (value: string, composing?: boolean) => void;
   search: (query: string) => void;
   loading: boolean;
   error: string | null;
-  searched: boolean;
   results: AMapPoi[];
-  selected: LocationRef | null;
   onSelect: (poi: AMapPoi) => void;
-  onClear?: () => void;
-  onConfirm?: () => void;
-  disabled: boolean;
   buttonLabel: string;
+  onLocate?: () => void;
+  locating?: boolean;
 }) {
-  const id = title === "工作地" ? "workplace-search" : "home-search";
-  return (
-    <div className="place-search-field">
-      <div className="place-search-label">
-        <label htmlFor={id}>{title}</label>
-        <span>{description}</span>
-      </div>
-      {selected ? (
-        <div className="selected-place">
-          <span className="selected-place-copy"><strong>{selected.label}</strong><small>{selected.entranceConfirmed ? "路线端点已确认" : "POI 点位待确认"}</small></span>
-          {!selected.entranceConfirmed && <button type="button" disabled={disabled} onClick={onConfirm}>确认点位</button>}
-          <button type="button" disabled={disabled} aria-label="更换工作地" onClick={() => { onClear?.(); setQuery(""); }}>更换</button>
-        </div>
-      ) : (
-        <form className="place-search-row" onSubmit={event => { event.preventDefault(); search(query); }}>
-          <input aria-label={title} id={id} value={query} disabled={disabled} placeholder={title === "工作地" ? "公司、园区或地铁站" : "输入小区名称"} onChange={event => setQuery(event.currentTarget.value)} />
-          <button type="submit" aria-label={buttonLabel} disabled={disabled || !query.trim() || loading}><svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>{loading && "搜索中"}</button>
-        </form>
-      )}
+  const composing = useRef(false);
+  const [closed, setClosed] = useState(false);
+  useEffect(() => { if (results.length) setClosed(false); }, [results]);
+  return (<div className="place-search-field" onKeyDown={event => {
+    if (event.key === "Escape") setClosed(true);
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      const choices = [...event.currentTarget.querySelectorAll<HTMLButtonElement>(".place-results button:enabled")];
+      if (!choices.length) return;
+      event.preventDefault();
+      const index = choices.indexOf(event.target as HTMLButtonElement);
+      if (event.key === "ArrowUp" && index === 0) event.currentTarget.querySelector("input")?.focus();
+      else choices[(index + (event.key === "ArrowDown" ? 1 : -1) + choices.length) % choices.length].focus();
+    }
+  }}>
+      <form className="search-line" onSubmit={event => { event.preventDefault(); setClosed(false); search(query); }}>
+        <input aria-label={title} type="search" id={onLocate ? "workplace-search" : "home-search"}
+          value={query} placeholder={onLocate ? "输入公司、园区或地铁站" : "输入小区名称"}
+          autoComplete="off" onFocus={() => setClosed(false)}
+          onCompositionStart={() => { composing.current = true; }}
+          onCompositionEnd={event => { composing.current = false; setClosed(false); setQuery(event.currentTarget.value); }}
+          onChange={event => { setClosed(false); setQuery(event.currentTarget.value, composing.current); }} />
+        <button type="submit" aria-label={buttonLabel}>{loading ? "搜索中" : "搜索"}</button>
+        {onLocate && <button type="button" onClick={onLocate} aria-label="定位当前位置">
+          <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" fill="none" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 0v4m0 16v4M0 12h4m16 0h4"/></svg>
+          <span>定位</span></button>}
+      </form>
+      {locating && <small role="status">正在获取位置…</small>}
       {error && <p className="field-message" role="alert">{error}</p>}
-      {results.length > 0 && <ul className="place-results" aria-label={`${title}搜索结果`}>
+      {!closed && results.length > 0 && <ul className="place-results" aria-label={`${title}搜索结果`}>
         {results.map((poi, index) => <li key={poi.id || `${poi.name}-${index}`}>
-          <button type="button" disabled={disabled} onClick={() => onSelect(poi)}>
-            <strong>{poi.name}</strong>
-            <span>{fullAddress(poi)}</span>
+          <button type="button" disabled={selectedHomes?.some(item => item.id === poi.id)} onClick={() => onSelect(poi)}>
+            <strong>{poi.name}{selectedHomes?.some(item => item.id === poi.id) && " · 已加入"}</strong>
+            <span>{[cityName(poi) || "城市待确认", poi.type?.split(";").pop() || "地点", poi.adname, poi.address && fullAddress(poi)].filter(Boolean).join(" · ")}</span>
           </button>
         </li>)}
       </ul>}
-      {!loading && query.trim() && results.length === 0 && !error && !selected && <p className="search-hint">{searched ? "没有找到匹配地点，请换个关键词重试。" : "提交关键词后，从地点结果中选择。"}</p>}
     </div>
   );
+}
+
+function ExampleResult() {
+  return <section className="map-workspace welcome" aria-label="示例结果">
+    <div className="map-stage" aria-hidden="true"><div className="welcome-story" /></div>
+    <div className="example-result">
+      <header>
+        <h2>春风里花园 <span>示例</span></h2>
+        <div>综合评分 <strong>88</strong> / 100</div>
+      </header>
+      <p>步行上班 <b>12 分钟</b></p>
+      <p>附近配套　超市 280m · 公园 500m · 地铁站 750m</p>
+      <h3>评分如何计算 <small>仅作示例</small></h3>
+      <ol>
+        <li>通勤：60 分减去步行分钟数，得 48 分。</li>
+        <li>配套：800 米内每类 15 分，上限 40 分。</li>
+        <li>合计：48 + 40 = 88 分，仅作示例。</li>
+      </ol>
+    </div>
+  </section>;
+}
+
+function PointPicker({ sdk, onPick }: { sdk: AMapSdk; onPick: (point: LocationRef) => void }) {
+  const host = useRef<HTMLDivElement>(null);
+  const [point, setPoint] = useState<LocationRef | null>(null);
+  const [status, setStatus] = useState("正在加载地图…");
+  useEffect(() => {
+    if (!host.current) return;
+    let map: InstanceType<AMapSdk["Map"]>;
+    try {
+      map = new sdk.Map(host.current, { zoom: 12, resizeEnable: true });
+    } catch {
+      setStatus("地图加载失败，请返回搜索或手动选择小区。");
+      return;
+    }
+    const timer = window.setTimeout(() => setStatus("加载超时，请检查网络或返回搜索。"), 15000);
+    map.addControl(new sdk.ToolBar());
+    map.on("complete", () => {
+      window.clearTimeout(timer);
+      setStatus("拖动或缩放地图，点击工作地入口。");
+    });
+    map.on("click", event => {
+      const position = toCoordinate(event.lnglat);
+      if (!position) return;
+      map.clearMap();
+      map.add(new sdk.Marker({ position }));
+      setPoint({ id: "map-point", label: "地图选点", cityCode: null, lng: position[0], lat: position[1],
+        entranceSource: "user", entranceConfirmed: true });
+    });
+    return () => { window.clearTimeout(timer); map.destroy(); };
+  }, [sdk]);
+  return <div className="point-picker">
+    <div className="point-map" ref={host} aria-label="工作地选点地图" />
+    <small role="status">{point ? "已标记位置，可重新点选。" : status}</small>
+    {point && <button onClick={() => onPick(point)}>确认工作地</button>}
+  </div>;
 }
