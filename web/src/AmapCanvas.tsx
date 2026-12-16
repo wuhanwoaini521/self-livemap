@@ -55,6 +55,7 @@ function createMarker(sdk: AMapSdk, marker: MapSceneMarker, coordinate: AMapCoor
   if (selectable) {
     const time = marker.seconds == null ? "待查" : Math.ceil(marker.seconds / 60) + "分";
     content.className = "time-pin" + (marker.active ? " is-current" : "");
+    content.style.opacity = marker.active ? "1" : "0.5";
     content.textContent += " · " + time;
     content.setAttribute("aria-pressed", String(marker.active));
     content.setAttribute("aria-label", marker.location.label + " " + time);
@@ -91,6 +92,7 @@ function createOverlays(sdk: AMapSdk, scene: MapScene, pick: Props["onPick"]) {
     fitOverlays.push(overlay);
   }
 
+  const hasFocusedRoute = scene.routes.some(route => route.selected);
   for (const route of scene.routes) {
     if (route.evidence.source !== "amap" || !route.path || route.path.length < 2) continue;
     const path = route.path.filter(([lng, lat]) =>
@@ -100,8 +102,8 @@ function createOverlays(sdk: AMapSdk, scene: MapScene, pick: Props["onPick"]) {
     const overlay = new sdk.Polyline({
       path,
       strokeColor: route.color,
-      strokeWeight: route.selected ? 6 : 4,
-      strokeOpacity: 0.92,
+      strokeWeight: route.selected ? 6 : 3,
+      strokeOpacity: route.selected ? 0.96 : hasFocusedRoute ? 0.18 : 0.62,
       strokeStyle: route.lineStyle === "dashed" ? "dashed" : "solid",
       lineJoin: "round",
       lineCap: "round",

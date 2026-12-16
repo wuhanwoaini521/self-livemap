@@ -65,7 +65,7 @@ export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, re
               {comparison?.homes.map((home, index) => <option key={home.homeId} value={home.homeId}>定位 {candidateLabel(index)} · {home.label}</option>)}
             </select></label>}
             <label><input type="checkbox" checked={selection.routesVisible} onChange={event => onChange({ routesVisible: event.target.checked })} />显示路线</label>
-            <label><input type="checkbox" checked={selection.rangeVisible} onChange={event => onChange({ rangeVisible: event.target.checked })} />显示直线距离圈</label>
+            <label><input type="checkbox" checked={selection.rangeVisible} onChange={event => onChange({ rangeVisible: event.target.checked })} />显示工作地范围圈</label>
             {selection.rangeVisible && <label className="map-control-select"><span>范围</span><select value={selection.radiusM} onChange={event => onChange({ radiusM: Number(event.target.value) })}>
               <option value={500}>500 米</option><option value={1000}>1 公里</option><option value={2000}>2 公里</option>
             </select></label>}
@@ -78,6 +78,7 @@ export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, re
           requestAnimationFrame(() => document.querySelector(".home-strip [aria-pressed=true]")?.scrollIntoView({ block: "nearest", inline: "center" }));
         }} scene={scene} onStatusChange={setMapStatus} />
         <div className="map-context">
+          {selection.rangeVisible && workplace && <span className="map-range-label">工作地 · {selection.radiusM >= 1000 ? `${selection.radiusM / 1000} km` : `${selection.radiusM} m`} 直线范围</span>}
           <span className="map-context-status" data-testid="map-provider-status" data-status={mapStatus}>{mapStatusLabel}</span>
         </div>
       </div>

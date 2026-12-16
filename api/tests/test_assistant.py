@@ -80,5 +80,3 @@ def test_invalid_model_output_is_not_applied(monkeypatch, invalid):
     response = client.post("/api/v1/ai/interpret", json=query)
     assert response.status_code == 502
     assert "synthetic" not in response.text
-
-\n

@@ -419,46 +419,47 @@ export function LocationPicker({
         </>}
       </>}
       {children}
-      {workplace && <section className="neighborhood-recommendations" aria-label="附近小区">
-        {(!preview || manual) && recommendationsLoading && <p className="recommendation-status" role="status">正在查找附近小区…</p>}
-        {(!preview || manual) && recommendationsError && <p className="field-message" role="alert">{recommendationsError}</p>}
-        {!preview && !recommendationsLoading && !recommendationsError && recommendedNeighborhoods.length === 0 && <p className="recommendation-status">暂未找到附近小区，可用下方搜索手动添加。</p>}
+      {(workplace || manual) && <div className="candidate-status-bar">
+        {workplace && <div className="neighborhood-recommendations" aria-label="附近小区">
+          {(!preview || manual) && recommendationsLoading && <p className="recommendation-status" role="status">正在查找附近小区…</p>}
+          {(!preview || manual) && recommendationsError && <p className="field-message" role="alert">{recommendationsError}</p>}
+          {!preview && !recommendationsLoading && !recommendationsError && recommendedNeighborhoods.length === 0 && <p className="recommendation-status">暂未找到附近小区，可用下方搜索手动添加。</p>}
+          {!manual && !recommendationsLoading && nextHomes.length === 1 && <p>至少需要两个小区，请手动补充。</p>}
+        </div>}
         {!comparing && !reviewing && (manual || pendingRoutes ? canCompare : newCount > 0 && nextHomes.length >= 2) &&
           <button className="recommendation-run-button" onClick={() => manual || pendingRoutes ? onCompare() : onRecommend(nextHomes)}>{searchLabel}</button>}
-        {!manual && !recommendationsLoading && nextHomes.length === 1 && <p>至少需要两个小区，请手动补充。</p>}
-      </section>}
-      {(workplace || manual) && <details className="manual-homes" open={manual} onToggle={event => setManual(event.currentTarget.open)}>
-        <summary>{!workplace ? "已选小区" : manual ? "返回附近推荐" : "手动选小区"}{homes.length ? ` · 已选 ${homes.length} 个` : ""}</summary>
-        {!workplace && <p className="location-note">可先添加 2–20 个小区，再选择工作地计算通勤。</p>}
-        {recommendedNeighborhoods.length > 0 && <ul className="recommendation-list">
-          {recommendedNeighborhoods.slice(0, 5).map((poi, index) => {
-            const location = locationFromPoi(poi, regionCode);
-            const added = Boolean(location && homes.some(home => home.id === location.id));
-            return <li key={poi.id || location?.id || `${poi.name}-${index}`}>
-              <span className="recommendation-copy"><strong>{poi.name}</strong><small>{fullAddress(poi)} · {formatPoiDistance(poi.distance)}</small></span>
-              <button type="button" disabled={!location || added || homes.length >= MAX_HOMES || comparing} onClick={() => addHomeFromPoi(poi)}>{added ? "已加入" : "加入候选"}</button>
-            </li>;
-          })}
-        </ul>}
+        <details className="manual-homes" open={manual} onToggle={event => setManual(event.currentTarget.open)}>
+          <summary>{!workplace ? "已选小区" : manual ? "返回附近推荐" : "手动选小区"}{homes.length ? ` · 已选 ${homes.length} 个` : ""}</summary>
+          {!workplace && <p className="location-note">可先添加 2–20 个小区，再选择工作地计算通勤。</p>}
+          {recommendedNeighborhoods.length > 0 && <ul className="recommendation-list">
+            {recommendedNeighborhoods.slice(0, 5).map((poi, index) => {
+              const location = locationFromPoi(poi, regionCode);
+              const added = Boolean(location && homes.some(home => home.id === location.id));
+              return <li key={poi.id || location?.id || `${poi.name}-${index}`}>
+                <span className="recommendation-copy"><strong>{poi.name}</strong><small>{fullAddress(poi)} · {formatPoiDistance(poi.distance)}</small></span>
+                <button type="button" disabled={!location || added || homes.length >= MAX_HOMES || comparing} onClick={() => addHomeFromPoi(poi)}>{added ? "已加入" : "加入候选"}</button>
+              </li>;
+            })}
+          </ul>}
 
-      {!comparing && homes.length < MAX_HOMES && <PlaceSearchField title="候选小区"
-        query={homeQuery} setQuery={value => { setHomeQuery(value); homeSearch.clear(); }}
-        search={homeSearch.search} loading={homeSearch.loading} error={homeSearch.error}
-        results={homeSearch.results} selectedHomes={homes} onSelect={addHomeFromPoi} buttonLabel="搜索并添加" />}
+          {!comparing && homes.length < MAX_HOMES && <PlaceSearchField title="候选小区"
+            query={homeQuery} setQuery={value => { setHomeQuery(value); homeSearch.clear(); }}
+            search={homeSearch.search} loading={homeSearch.loading} error={homeSearch.error}
+            results={homeSearch.results} selectedHomes={homes} onSelect={addHomeFromPoi} buttonLabel="搜索并添加" />}
 
-      {homes.length > 0 && <ul className="selected-home-list" aria-label="已选候选小区">
-        {homes.map((home, index) => <li key={home.id}>
-          <span className={`mini-letter letter-${["a", "b", "c", "d", "e"][index % 5]}`}>{index + 1}</span>
-          <span className="selected-home-copy"><strong>{home.label}</strong><small>{home.entranceConfirmed ? "入口点已确认" : "POI 点位待确认"}</small></span>
-          <span className="selected-home-actions">
-            {!home.entranceConfirmed && <button type="button" aria-label={`确认 ${home.label} 的路线起点`} disabled={comparing} onClick={() => onHomesChange(homes.map(item => item.id === home.id ? { ...item, entranceSource: "user", entranceConfirmed: true } : item))}>确认点位</button>}
-            <button type="button" aria-label={`移除 ${home.label}`} disabled={comparing} onClick={() => removeHome(home.id)}>移除</button>
-          </span>
-        </li>)}
-      </ul>}
-      {homes.length > 0 && <p className="location-note">地图点位可能在小区中心，请核对入口位置后再确认。</p>}
-
-      </details>}
+          {homes.length > 0 && <ul className="selected-home-list" aria-label="已选候选小区">
+            {homes.map((home, index) => <li key={home.id}>
+              <span className={`mini-letter letter-${["a", "b", "c", "d", "e"][index % 5]}`}>{index + 1}</span>
+              <span className="selected-home-copy"><strong>{home.label}</strong><small>{home.entranceConfirmed ? "入口点已确认" : "POI 点位待确认"}</small></span>
+              <span className="selected-home-actions">
+                {!home.entranceConfirmed && <button type="button" aria-label={`确认 ${home.label} 的路线起点`} disabled={comparing} onClick={() => onHomesChange(homes.map(item => item.id === home.id ? { ...item, entranceSource: "user", entranceConfirmed: true } : item))}>确认点位</button>}
+                <button type="button" aria-label={`移除 ${home.label}`} disabled={comparing} onClick={() => removeHome(home.id)}>移除</button>
+              </span>
+            </li>)}
+          </ul>}
+          {homes.length > 0 && <p className="location-note">地图点位可能在小区中心，请核对入口位置后再确认。</p>}
+        </details>
+      </div>}
       {error && <p className="field-message field-error" role="alert">{error}</p>}
     </section>
     </aside>

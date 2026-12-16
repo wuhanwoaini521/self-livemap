@@ -78,14 +78,16 @@ export function ResultList({ items, scores, walking, picks, toggle, showMap, com
   selectedHome: string;
   lookup: (id: string) => void;
   items: HomeResult[]; scores: Scores; walking: boolean; picks: string[];
-  toggle: (id: string) => void; showMap: (id: string) => void;
+  toggle: (id: string) => void; showMap: (id: string, scroll?: boolean) => void;
   comparison: ComparisonResponse; rules: Requirement[];
 }) {
   return <div className="result-list">{items.map(home => {
     const s = scores.get(home.homeId)!;
     const chosen = picks.includes(home.homeId);
     const issues = comparison.verdicts.filter(v => v.homeId === home.homeId && (v.status === "fail" || v.status === "unknown"));
-    return <article key={home.homeId} className="result-card" data-map-selected={selectedHome === home.homeId}>
+    return <article key={home.homeId} className="result-card" data-map-selected={selectedHome === home.homeId}
+      onMouseEnter={() => showMap(home.homeId, false)} onFocus={() => showMap(home.homeId, false)}
+      onClick={() => showMap(home.homeId, false)} tabIndex={0}>
       <div className="result-heading">
         <h3>{home.label}</h3>
         {s.idle ? <button onClick={() => lookup(home.homeId)}>查配套与评分</button> : <details className="score-details">

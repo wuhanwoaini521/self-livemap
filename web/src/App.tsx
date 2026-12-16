@@ -422,13 +422,13 @@ export function App() {
     </span>)}
     {requirements.length === 1 && <small>生活配套未设置</small>}
   </div>;
-  const showMap = (home: string) => {
+  const showMap = (home: string, scroll = true) => {
     const issue = comparison?.verdicts.find(v => v.homeId === home && (v.status === "fail" || v.status === "unknown"));
     const category = requirements.find(r => r.id === issue?.requirementId)?.category ?? "commute";
     setTrip(null);
     focus(home, category);
     setView("列表");
-    requestAnimationFrame(() => document.querySelector(".map-workspace")?.scrollIntoView({ block: "center", behavior:"smooth" }));
+    if (scroll) requestAnimationFrame(() => document.querySelector(".map-workspace")?.scrollIntoView({ block: "center", behavior:"smooth" }));
   };
   const changed = !walking || requirements.length > 1 || !requirements[0].required ||
     requirements[0].metric !== "durationSec" || requirements[0].maxValue !== INITIAL_REQUIREMENTS[0].maxValue;
@@ -446,28 +446,12 @@ export function App() {
           <img src="/favicon.svg" width="34" height="34" alt="" />住这儿
         </span>
         <h1>日常路线对比</h1>
-        <button className="header-ai" onClick={() => {
-          setEditor("phrase");
-          requestAnimationFrame(() => document.getElementById("query-phrase")?.focus());
-        }}>AI 智能选房 ✦</button>
-        <button onClick={() => {
-          if (!comparison) {
-            document.querySelector<HTMLButtonElement>('.scenario-row button[aria-label="双人折中"]')?.click();
-            return;
-          }
-          setPairExpanded(true);
-          requestAnimationFrame(() => document.querySelector(".pair")?.scrollIntoView({block:"center",behavior:"smooth"}));
-        }}>双人通勤 ⇄</button>
       </header>
       {workplace && <div className="result-context" data-testid="recommendation-summary">
         <div className="context-location"><Icon name="map" /><strong>{workplace.label}</strong>
           <button aria-label="更换工作地" disabled={calculating || evaluating} onClick={() => updateWorkplace(null)}>更换</button>
         </div>
         {chips}
-        <button aria-label="修改筛选条件" onClick={() => {
-          setEditor("filters");
-          requestAnimationFrame(() => document.querySelector(".entry-head")?.scrollIntoView({ block: "start" }));
-        }}>修改</button>
       </div>}
       <main id="top" className="page-content">
         <div className="comparison-workspace">
@@ -501,11 +485,23 @@ export function App() {
                   <label className="workbench-weight">通勤 {weight}% <input type="range" min="10" max="90" step="5"
                     value={weight} aria-label="通勤评分权重" onChange={event => setWeight(Number(event.currentTarget.value))} /> 配套 {100-weight}%</label>
                 </div>
-                <div className="criteria-line workbench-criteria">
-                  <span className="workbench-rule-labels">{requirements.map(rule => <span key={rule.id}>{describe(rule,walking)}</span>)}
-                    {requirements.length === 1 && <small>生活配套未设置</small>}</span>
-                  <button aria-expanded={editor === "filters"} onClick={() => setEditor(editor === "filters" ? null : "filters")}>{editor === "filters" ? "收起" : "修改"}</button>
-                  <button aria-expanded={editor === "phrase"} onClick={() => setEditor(editor === "phrase" ? null : "phrase")}><span aria-hidden="true">✦ </span>一句话设置条件</button>
+                <div className="workbench-actions">
+                  <div>
+                    <button aria-expanded={editor === "filters"} onClick={() => setEditor(editor === "filters" ? null : "filters")}>{editor === "filters" ? "收起筛选" : "修改筛选"}</button>
+                    <button aria-expanded={editor === "phrase"} onClick={() => setEditor(editor === "phrase" ? null : "phrase")}><span aria-hidden="true">✦ </span>一句话设置条件</button>
+                  </div>
+                  {comparison && !comparisonPending && <div className="decision-tools" aria-label="决策工具">
+                    <details className="quick-input decision" open={pairExpanded} onToggle={event => setPairExpanded(event.currentTarget.open)}>
+                      <summary>双人通勤</summary>
+                      <PairPlanner key={workplace?.id} homes={homes.filter(h => ranked.some(r => r.homeId === h.id))}
+                        first={comparison.evidence} onMapRoutes={syncPairMap} />
+                    </details>
+                    <PlanHistory plan={{rules: requirements, walking, weight}} describe={describe} restore={p => {
+                      advisor.clear(true);
+                      setWeight(p.weight);
+                      applyRules(p.rules, p.walking, true);
+                    }} />
+                  </div>}
                 </div>
               </div>
               {editor === "filters" && <div className="criteria-editor">
@@ -582,18 +578,6 @@ export function App() {
                 setEditor("phrase");
                 requestAnimationFrame(() => document.getElementById("query-phrase")?.focus());
               }} />}
-            <div className="decision-tools" hidden={!comparison || comparisonPending}>
-              <details className="quick-input decision" open={pairExpanded} onToggle={event => setPairExpanded(event.currentTarget.open)}>
-                <summary>双人通勤</summary>
-                <PairPlanner key={workplace?.id} homes={homes.filter(h => ranked.some(r => r.homeId === h.id))}
-                  first={comparison?.evidence ?? []} onMapRoutes={syncPairMap} />
-              </details>
-              <PlanHistory plan={{rules: requirements, walking, weight}} describe={describe} restore={p => {
-                advisor.clear(true);
-                setWeight(p.weight);
-                applyRules(p.rules, p.walking, true);
-              }} />
-            </div>
             {view === "列表" && !comparisonPending && unscored.length > 0 && <div className="quick-input advice">
               <button onClick={() => requestScores(unscored.map(item => item.homeId))}>查本组配套与评分</button>
               <small>{unscored.length} 个小区，最多 {unscored.length * 4} 次周边搜索。也可单独查询，未查项不计分。</small>

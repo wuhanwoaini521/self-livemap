@@ -58,8 +58,7 @@ export function buildMapScene(
   workplace: LocationRef | null = null,
   secondaryDestinationId: string | null = null,
 ): MapScene {
-  const evidence = (comparison?.evidence ?? []).filter(item =>
-    item.category === selection.category && (selection.home === "all" || item.homeId === selection.home));
+  const evidence = (comparison?.evidence ?? []).filter(item => item.category === selection.category);
   const markers = new Map<string, MapSceneMarker>();
   if (!comparison) {
     selectedHomes.forEach((location, index) => {
@@ -67,12 +66,12 @@ export function buildMapScene(
     });
     if (workplace) markers.set(workplace.id, { location: workplace, kind: "destination", homeId: null, candidateIndex: null });
   }
-  if (comparison && selection.home !== "all") {
+  if (comparison) {
     comparison.homes.forEach((home, candidateIndex) => {
       const item = comparison.evidence.find(entry => entry.homeId === home.homeId && entry.category === selection.category);
       if (item) markers.set(item.origin.id, {
         location: item.origin, kind: "home", homeId: item.homeId, candidateIndex,
-        active: item.homeId === selection.home, seconds: item.durationSec,
+        active: selection.home === "all" || item.homeId === selection.home, seconds: item.durationSec,
       });
     });
   }
@@ -86,20 +85,21 @@ export function buildMapScene(
       homeId: item.homeId, label: `${secondary ? "第二人 · " : ""}房源 ${candidateLabel(candidateIndex)}`,
       color: CANDIDATE_COLORS[candidateIndex % CANDIDATE_COLORS.length],
       lineStyle: secondary ? "dashed" : secondaryDestinationId ? "solid" : candidateIndex % 2 === 0 ? "solid" : "dashed",
-      selected: !secondary && item.id === selection.selectedRouteId,
+      selected: selection.home === "all" || item.homeId === selection.home,
       origin: item.origin,
       destination: item.destination,
       path: item.source === "amap" ? item.routeGeometry : null,
       evidence: item,
     };
   });
+  const rangeCenter = workplace ?? [...markers.values()].find(item => item.kind === "home")?.location;
   return {
     markers: [...markers.values()],
     routes: selection.routesVisible ? routes : [],
     routeOptions: routes,
-    ranges: selection.rangeVisible ? [...markers.values()].filter(item => item.kind === "home").map(item => ({
-      center: item.location, radiusM: selection.radiusM, kind: "distance-circle" as const,
-    })) : [],
+    ranges: selection.rangeVisible && rangeCenter ? [{
+      center: rangeCenter, radiusM: selection.radiusM, kind: "distance-circle" as const,
+    }] : [],
     requirement: requirements.find(item => item.category === selection.category)!,
     selectedRoute: routes.find(item => item.selected) ?? null,
   };

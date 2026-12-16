@@ -23,8 +23,12 @@ await page.route("**/api/v1/map-config", route => route.fulfill({
 await page.addInitScript(() => {
   window.routeCalls = 0;
   window.amenityCalls = 0;
+  window.polylineOptions = [];
+  window.markerOptions = [];
   class Point { constructor(lng, lat) { this.lng = lng; this.lat = lat; } }
   class Empty {}
+  class Marker { constructor(options) { window.markerOptions.push(options); } }
+  class Polyline { constructor(options) { window.polylineOptions.push(options); } }
   const poi = (name, index) => ({
     name, type: "商务住宅;住宅小区", cityname: "合成城市", citycode: "000", id: name,
     location: new Point(index, 1), distance: index * 10,
@@ -36,7 +40,7 @@ await page.addInitScript(() => {
       on(_, done) { done(); }
       clearMap() {} addControl() {} destroy() {} add() {} setFitView() {}
     },
-    Scale: Empty, ToolBar: Empty, Marker: Empty, Circle: Empty, Polyline: Empty, LngLat: Point,
+    Scale: Empty, ToolBar: Empty, Marker, Circle: Empty, Polyline, LngLat: Point,
     PlaceSearch: class {
       search(name, done) { done("complete", { pois: [poi(name, 10)] }); }
       searchNearBy(name, point, radius, done) {
@@ -56,7 +60,8 @@ await page.addInitScript(() => {
     Walking: class {
       search(start, end, done) {
         window.routeCalls++;
-        done("complete", { routes: [{ time: 300 + start.lng * 60, distance: 400 + start.lng * 100 }] });
+        done("complete", { routes: [{ time: 300 + start.lng * 60, distance: 400 + start.lng * 100,
+          steps: [{ path: [start, end] }] }] });
       }
     },
   }) };
@@ -84,6 +89,10 @@ try {
   assert.equal(await page.locator(".result-card").count(), 4);
   assert.equal(await page.evaluate(() => window.routeCalls), 5);
   assert.equal(await page.locator(".map-workspace").count(), 1);
+  const continueButtonBox = await page.locator(".candidate-status-bar .recommendation-run-button").boundingBox();
+  const manualStatusBox = await page.locator(".candidate-status-bar .manual-homes summary").boundingBox();
+  assert.ok(continueButtonBox && manualStatusBox && Math.abs(continueButtonBox.y - manualStatusBox.y) <= 2,
+    `recommendation action and manual home status should share one compact row: ${JSON.stringify({ continueButtonBox, manualStatusBox })}`);
 
   const score = page.locator(".score-details summary b").first();
   const before = await score.innerText();
@@ -94,13 +103,22 @@ try {
   await page.getByLabel("小区排序").selectOption("配套最全");
   const selectedCard = page.locator(".result-card").first();
   const name = await selectedCard.locator("h3").innerText();
+  const hoveredCard = page.locator(".result-card").nth(1);
+  const hoveredName = await hoveredCard.locator("h3").innerText();
+  const previousLines = await page.evaluate(() => window.polylineOptions.length);
+  await hoveredCard.hover();
+  await page.waitForFunction(name => document.querySelector(".result-card[data-map-selected=true] h3")?.textContent === name, hoveredName);
+  await page.waitForFunction(previous => window.polylineOptions.length >= previous + 4, previousLines);
+  const lineStyles = await page.evaluate(previous => window.polylineOptions.slice(previous).map(line => line.strokeOpacity), previousLines);
+  assert.ok(lineStyles.some(opacity => opacity >= 0.9) && lineStyles.some(opacity => opacity <= 0.2));
+  assert.match(await page.locator("#map-heading").innerText(), new RegExp(hoveredName));
   await selectedCard.getByRole("button", { name: "地图与路线" }).click();
   assert.equal(await page.locator(".result-card").count(), 4);
   assert.match(await page.locator("#map-heading").innerText(), new RegExp(name));
   assert.equal(await page.locator(".result-card[data-map-selected=true]").count(), 1);
   await page.screenshot({ path: "artifacts/workbench.png" });
 
-  await btn("AI 智能选房 ✦").click();
+  await btn(/一句话设置条件/).first().click();
   await page.getByLabel("一句话设置条件").fill("如果愿意多走十分钟，优先看生活配套");
   await btn("AI 理解需求").click();
   await ready("优先看配套最全");
@@ -110,7 +128,7 @@ try {
   await ready("已分析 5 个小区");
   assert.equal(await page.evaluate(() => window.routeCalls), 5);
 
-  await page.getByRole("button", { name: "双人通勤 ⇄" }).click();
+  await page.getByText("双人通勤", { exact: true }).click();
   await page.getByLabel("第二工作地", { exact: true }).fill("合成创意园");
   await btn("搜索第二工作地").click();
   await page.locator(".pair .place-results button").first().click();

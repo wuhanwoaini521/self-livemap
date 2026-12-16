@@ -34,5 +34,3 @@ def rank_pair(request: PairRequest):
             return (1 if item["status"] == "unknown" else 2,)
         return (0, max(row.first, row.second), row.first + row.second)
     return sorted(ranked, key=order)
-
-\n

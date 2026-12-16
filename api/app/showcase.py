@@ -68,5 +68,3 @@ async def protect(request: Request, call_next):
 
 api.mount("/", StaticFiles(directory=Path(__file__).resolve().parents[2] / "web/dist", html=True))
 app.mount("/", api)
-
-\n
