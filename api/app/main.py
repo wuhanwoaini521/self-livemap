@@ -18,7 +18,7 @@ from app.schemas import (
     EvaluateRequest,
 )
 
-app = FastAPI(title="住这儿 · 演示 API", version="0.1.0")
+app = FastAPI(title="住这儿 · 演示 API", version="0.2.0")
 
 
 @app.middleware("http")
