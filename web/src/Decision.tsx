@@ -156,26 +156,42 @@ export function PairPlanner({ showHome, origin, allHomes, addHomes, rules, homes
     {target && !homes.length && <p>第一人暂无入选小区，可先放宽条件或补充中点候选。</p>}
     {message && <p role="status">{message}</p>}
     {ready && failure === "report" && <button onClick={() => {setMessage("");setRetry(r => r+1);}}>重试判定</button>}
-    {best && <div className="pair-metrics">
-      <button onClick={()=>showHome(best.id)}>最长单程最短 · {best.label} · {duration(best.longest)}</button>
-      <button onClick={()=>showHome(shortest.id)}>两人合计最短 · {shortest.label} · {duration(shortest.sum)}</button>
-      <button onClick={()=>showHome(fairest.id)}>用时差最小 · {fairest.label} · 相差 {duration(gap(fairest))}</button>
-      {best.sum > shortest.sum && <small>选择折中方案，两人合计多用 {duration(best.sum-shortest.sum)}，较长一程节省 {duration(shortest.longest-best.longest)}。</small>}
+    {best && <div className="pair-conclusions">
+      <button type="button" className="pair-main-result" onClick={()=>showHome(best.id)}>
+        <span className="pair-result-kicker">最长单程最短</span>
+        <strong>{best.label}</strong>
+        <b>{duration(best.longest)}</b>
+      </button>
+      <div className="pair-alt-results">
+        <button type="button" onClick={()=>showHome(shortest.id)}>
+          <span>两人合计最短</span><strong>{shortest.label}</strong><b>{duration(shortest.sum)}</b>
+        </button>
+        <button type="button" onClick={()=>showHome(fairest.id)}>
+          <span>用时差最小</span><strong>{fairest.label}</strong><b>相差 {duration(gap(fairest))}</b>
+        </button>
+      </div>
     </div>}
-    {summary && <p className="pair-explanation">{summary} 均衡度为较短用时占较长用时的比例，仅供参考。</p>}
-    {ready && report?.key === key && report.rows.map(({index, status}) => {
-      const first = data[index].first;
-      const second = data[index].second;
-      const difference = first == null || second == null ? null : Math.abs(first - second);
-      const longest = first == null || second == null ? null : Math.max(first, second);
-      const balance = difference == null || longest == null ? null : longest === 0 ? 100 : Math.round((1 - difference / longest) * 100);
-      return <p className="pair-result" key={homes[index].id}>
-        <strong>{homes[index].label} · {labels[status]}</strong>
-        <span>第一人 {duration(first)}</span><span>第二人 {duration(second)}</span>
-        <span>通勤差距 {difference == null ? "待核实" : duration(difference)}</span>
-        <span>均衡度 {balance == null ? "待核实" : `${balance}%`}</span>
-      </p>;
-    })}
+    {(summary || (best && best.sum > shortest.sum)) && <details className="pair-why">
+      <summary>为什么推荐它</summary>
+      {summary && <p className="pair-explanation">{summary} 均衡度为较短用时占较长用时的比例，仅供参考。</p>}
+      {best && best.sum > shortest.sum && <p className="pair-tradeoff">选择折中方案，两人合计多用 {duration(best.sum-shortest.sum)}，较长一程节省 {duration(shortest.longest-best.longest)}。</p>}
+    </details>}
+    {ready && report?.key === key && <div className="pair-details">
+      <h4>逐个小区对比</h4>
+      {report.rows.map(({index, status}) => {
+        const first = data[index].first;
+        const second = data[index].second;
+        const difference = first == null || second == null ? null : Math.abs(first - second);
+        const longest = first == null || second == null ? null : Math.max(first, second);
+        const balance = difference == null || longest == null ? null : longest === 0 ? 100 : Math.round((1 - difference / longest) * 100);
+        return <p className="pair-result" key={homes[index].id}>
+          <strong>{homes[index].label} · {labels[status]}</strong>
+          <span>第一人 {duration(first)}</span><span>第二人 {duration(second)}</span>
+          <span>通勤差距 {difference == null ? "待核实" : duration(difference)}</span>
+          <span>均衡度 {balance == null ? "待核实" : `${balance}%`}</span>
+        </p>;
+      })}
+    </div>}
     {ready && homes.some(h => routes.get(keyOf(h))?.errorCode) && <button onClick={() => setRoutes(new Map([...routes].filter(([,r]) => !r.errorCode)))}>重新选择失败路线</button>}
   </section>;
 }

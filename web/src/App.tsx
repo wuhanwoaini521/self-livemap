@@ -176,6 +176,7 @@ export function App() {
     ? prev.filter(item => item !== id) : prev.length < 3 ? [...prev, id] : prev);
   const [phrase, setPhrase] = useState("");
   const [editor, setEditor] = useState<"filters" | "phrase" | "weight" | null>(null);
+  const [phraseOrigin, setPhraseOrigin] = useState<"start" | "example">("start");
   const advisor = useAdvisor();
   const parsed = advisor.proposal ? { rules: advisor.rules, walk: advisor.walk, skipped: [] } : parsePreferences(phrase);
   const destination = advisor.proposal?.workplace;
@@ -221,6 +222,10 @@ export function App() {
 
   const updateWorkplace = (location: LocationRef | null) => {
     setBaseline(null);
+    if (!workplace && location && editor === "phrase") {
+      setEditor(null);
+      advisor.clear();
+    }
     if (!location) { autoScored.current = false; setQuotes({}); }
     if (workplace?.id !== location?.id) {
       setRoutePreview(false);
@@ -315,7 +320,7 @@ export function App() {
       await runEvaluation(routeEvidence, selectedHomes, rules);
     } catch (cause) {
       lastEvaluatedKey.current = "";
-      setError(cause instanceof Error ? cause.message : "路线计算失败，请检查高德地图配置后重试。");
+      setError(cause instanceof Error ? cause.message : "路线计算失败，请检查网络后重试。");
     } finally {
       setCalculating(false);
     }
@@ -572,10 +577,71 @@ export function App() {
     if (example) {
       advisor.clear();
       setPhrase(example);
+      setPhraseOrigin("example");
+    } else {
+      setPhraseOrigin("start");
     }
     setEditor("phrase");
     requestAnimationFrame(() => document.getElementById("query-phrase")?.focus({ preventScroll: true }));
   }
+  const phrasePanel = editor === "phrase" ? <div className="quick-input phrase-panel">
+    <textarea id="query-phrase" aria-label="一句话设置条件" rows={2} maxLength={240}
+      placeholder="例如：在大连海事大学上班，步行 20 分钟内，附近有超市和地铁"
+      value={phrase} onChange={event => { advisor.clear(); setPhrase(event.currentTarget.value); }} />
+    {advisor.enabled && !advisor.proposal && <small>点击 AI 才发送需求和偏好，请勿填写住址。</small>}
+    {advisor.message && <p role="status">{advisor.message}</p>}
+    {reviewing && <div aria-live="polite">
+      {advisor.proposal ? <div className="intent-card">
+        <strong>AI 理解的选房需求</strong>
+        <dl>
+          <dt>工作地</dt><dd>{destination || workplace?.label || "待选择"}{changingPlace && " · 待高德匹配"}</dd>
+          <dt>通勤</dt><dd>{travelLabels[parsed.walk ?? travel]} · {proposedCommute.required ? "必须" : "优先"}在 {threshold(proposedCommute)} 内</dd>
+          {advisor.proposed.length > 0 && <><dt>附近配套</dt><dd>{advisor.proposed.map(key => places[key]).join("、")}</dd></>}
+          {parsed.rules.filter(r => r.category !== "commute").map(r => <div key={r.id}><dt>路线条件</dt><dd>{describe(r, "walking")}</dd></div>)}
+        </dl>
+        {advisor.proposed.length ? <>
+          <p>先看通勤目标内，再比直线 800 米内的配套覆盖。</p>
+          <label><input type="checkbox" checked={checkNearby} onChange={e => setCheckNearby(e.target.checked)} />
+            补查通勤最快的两处，最多 {advisor.proposed.length * 2} 次配套搜索</label>
+        </> : <span>优先看{advisor.priority}</span>}
+        {changingPlace && workplace && <p>确认后替换当前工作地并清空旧候选。</p>}
+      </div> : <div className="parsed-tags">
+        <small>本地识别</small>
+        {parsed.rules.map(rule => <span key={rule.id}>{describe(rule, parsed.walk ?? travel)}</span>)}
+      </div>}
+      {advisor.proposal?.unsupported && <p>部分需求无法核实，仅支持通勤、生活配套和综合评分。</p>}
+      {!changingPlace && comparison && !comparisonPending && <ChangePreview comparison={comparison} rules={requirements}
+        changes={parsed.rules} modeChanged={(parsed.walk ?? travel) !== travel} />}
+      {!!parsed.skipped.length && <p>有 {parsed.skipped.length} 项未识别，请分句注明分钟或米。</p>}
+      <div className="phrase-actions">
+      {advisor.enabled && !advisor.proposal && <button disabled={advisor.busy}
+        onClick={() => void advisor.ask(phrase, requirements, travel)}>{advisor.busy ? "理解中…" : "AI 理解需求"}</button>}
+      {(!!parsed.rules.length || (advisor.proposal && !advisor.unsupported)) && <button className="apply-phrase" disabled={calculating || advisor.busy} onClick={() => {
+        if (changingPlace) {
+          updateWorkplace(null);
+          setInitialSearch(destination);
+          setRequirements(current => {
+            const merged = new Map(current.map(rule => [rule.category, rule]));
+            parsed.rules.forEach(rule => merged.set(rule.category, rule));
+            return [...merged.values()];
+          });
+          setTravel(parsed.walk ?? travel);
+          focus("all", "commute");
+        } else if (parsed.rules.length || parsed.walk !== undefined) applyRules(parsed.rules, parsed.walk);
+        if (advisor.proposal) {
+          autoScored.current = true;
+          setPendingNames(checkNearby ? advisor.proposed.map(key => places[key]) : []);
+          setShortlist(undefined);
+        }
+        advisor.confirm();
+        setPhrase("");
+        setEditor(null);
+      }}>{changingPlace ? "确认并开始智能选房" : "确认应用条件"}</button>}
+      {advisor.proposal && <button onClick={() => advisor.clear()}>改用本地识别</button>}
+      <button className="discard" onClick={() => { setPhrase(""); setEditor(null); }}>取消</button>
+      </div>
+    </div>}
+  </div> : null;
   return (
     <div className={"app-shell" + (picks.length ? " has-picks" : "")}>
       {new URLSearchParams(window.location.search).get("trial") === "1" && <Trial picks={picks.length}/>}
@@ -606,8 +672,8 @@ export function App() {
                 <Icon name="map" /><strong title={workplace.label}>{workplace.label}</strong>
                 <button aria-label="更换工作地" disabled={calculating || evaluating} onClick={() => updateWorkplace(null)}>更换</button>
               </div>}
-              <div className="workbench-toolbar">
-                {workplace && <div className="workbench-control-row">
+              {workplace && <div className="workbench-toolbar">
+                <div className="workbench-control-row">
                   {inset > 0 && <>
                     <div className="mode-select"><UiIcon name={travel} /><UiIcon name="down" /><select className="mobile-control" aria-label="通勤方式" value={travel} disabled={calculating || evaluating}
                       onChange={e => changeMode(e.target.value as TravelMode)}>
@@ -641,14 +707,14 @@ export function App() {
                       value={weight} aria-label="通勤评分权重" onChange={event => { setPairSort(false); setWeight(Number(event.currentTarget.value)); }} /> 配套 {100-weight}%</label>
                     <button className="filter-entry" aria-expanded={editor === "filters"} onClick={() => setEditor(editor === "filters" ? null : "filters")}>{editor === "filters" ? "收起筛选" : "修改筛选"}<UiIcon name="filters" /></button>
                   </div>
-                </div>}
+                </div>
                 <div className="workbench-actions">
                   <div>
-                    <button className="ai-entry" aria-expanded={editor === "phrase"} onClick={() => setEditor(editor === "phrase" ? null : "phrase")}><UiIcon name="spark" />{inset ? "AI 选房" : "AI 智能选房"}<span className="accessible-hint"> · 一句话设置条件</span></button>
+                    <button className="ai-entry" aria-expanded={editor === "phrase"} onClick={() => setEditor(editor === "phrase" ? null : "phrase")}><UiIcon name="spark" /><span className="ai-label-wide">{inset ? "AI 选房" : "AI 智能选房"}</span><span className="ai-label-compact">AI 选房</span><span className="accessible-hint"> · 一句话设置条件</span></button>
                   </div>
 
                 </div>
-              </div>
+              </div>}
               {editor === "filters" && <div className="criteria-editor">
                 {requirements.map(rule => <RequirementLimitControl key={rule.id} requirement={rule} travel={travel}
                   disabled={calculating} onMode={changeMode}
@@ -671,64 +737,7 @@ export function App() {
                   focus("all", "commute");
                 }}>恢复默认条件</button>}
               </div>}
-              {editor === "phrase" && <div className="quick-input phrase-panel">
-                <textarea id="query-phrase" aria-label="一句话设置条件" rows={2} maxLength={240}
-                  placeholder="例如：在大连海事大学上班，步行 20 分钟内，附近有超市和地铁"
-                  value={phrase} onChange={event => { advisor.clear(); setPhrase(event.currentTarget.value); }} />
-                {advisor.enabled && !advisor.proposal && <small>点击 AI 才发送需求和偏好，请勿填写住址。</small>}
-                {advisor.message && <p role="status">{advisor.message}</p>}
-                {reviewing && <div aria-live="polite">
-                  {advisor.proposal ? <div className="intent-card">
-                    <strong>AI 理解的选房需求</strong>
-                    <dl>
-                      <dt>工作地</dt><dd>{destination || workplace?.label || "待选择"}{changingPlace && " · 待高德匹配"}</dd>
-                      <dt>通勤</dt><dd>{travelLabels[parsed.walk ?? travel]} · {proposedCommute.required ? "必须" : "优先"}在 {threshold(proposedCommute)} 内</dd>
-                      {advisor.proposed.length > 0 && <><dt>附近配套</dt><dd>{advisor.proposed.map(key => places[key]).join("、")}</dd></>}
-                      {parsed.rules.filter(r => r.category !== "commute").map(r => <div key={r.id}><dt>路线条件</dt><dd>{describe(r, "walking")}</dd></div>)}
-                    </dl>
-                    {advisor.proposed.length ? <>
-                      <p>先看通勤目标内，再比直线 800 米内的配套覆盖。</p>
-                      <label><input type="checkbox" checked={checkNearby} onChange={e => setCheckNearby(e.target.checked)} />
-                        补查通勤最快的两处，最多 {advisor.proposed.length * 2} 次配套搜索</label>
-                    </> : <span>优先看{advisor.priority}</span>}
-                    {changingPlace && workplace && <p>确认后替换当前工作地并清空旧候选。</p>}
-                  </div> : <div className="parsed-tags">
-                    <small>本地识别</small>
-                    {parsed.rules.map(rule => <span key={rule.id}>{describe(rule, parsed.walk ?? travel)}</span>)}
-                  </div>}
-                  {advisor.proposal?.unsupported && <p>部分需求无法核实，仅支持通勤、生活配套和综合评分。</p>}
-                  {!changingPlace && comparison && !comparisonPending && <ChangePreview comparison={comparison} rules={requirements}
-                    changes={parsed.rules} modeChanged={(parsed.walk ?? travel) !== travel} />}
-                  {!!parsed.skipped.length && <p>有 {parsed.skipped.length} 项未识别，请分句注明分钟或米。</p>}
-                  <div className="phrase-actions">
-                  {advisor.enabled && !advisor.proposal && <button disabled={advisor.busy}
-                    onClick={() => void advisor.ask(phrase, requirements, travel)}>{advisor.busy ? "理解中…" : "AI 理解需求"}</button>}
-                  {(!!parsed.rules.length || (advisor.proposal && !advisor.unsupported)) && <button className="apply-phrase" disabled={calculating || advisor.busy} onClick={() => {
-                    if (changingPlace) {
-                      updateWorkplace(null);
-                      setInitialSearch(destination);
-                      setRequirements(current => {
-                        const merged = new Map(current.map(rule => [rule.category, rule]));
-                        parsed.rules.forEach(rule => merged.set(rule.category, rule));
-                        return [...merged.values()];
-                      });
-                      setTravel(parsed.walk ?? travel);
-                      focus("all", "commute");
-                    } else if (parsed.rules.length || parsed.walk !== undefined) applyRules(parsed.rules, parsed.walk);
-                    if (advisor.proposal) {
-                      autoScored.current = true;
-                      setPendingNames(checkNearby ? advisor.proposed.map(key => places[key]) : []);
-                      setShortlist(undefined);
-                    }
-                    advisor.confirm();
-                    setPhrase("");
-                    setEditor(null);
-                  }}>{changingPlace ? "确认并开始智能选房" : "确认应用条件"}</button>}
-                  {advisor.proposal && <button onClick={() => advisor.clear()}>改用本地识别</button>}
-                  <button className="discard" onClick={() => { setPhrase(""); setEditor(null); }}>取消</button>
-                  </div>
-                </div>}
-              </div>}
+              {workplace && phrasePanel}
               {calculating && <p role="status">{progress}</p>}
             </LocationPicker>
 
@@ -798,17 +807,26 @@ export function App() {
                     }} />
                   </div>}
               {!workplace && <div className="start-panel">
-                <span>通勤选房</span>
+                <span>第一步 · 选工作地</span>
                 <h2>从工作地出发，<br />找到合适的家。</h2>
-                <p>{inset ? <><UiIcon name="spark" />空间智能 Agent 深度推演 · 真实路网通勤 × 周边配套多维对比</> : "比较真实路线、周边配套和两个人的通勤时间。"}</p>
+                <p>{!!inset && <UiIcon name="spark" />}比较真实路线、周边配套和两个人的通勤时间。</p>
                 <div className="start-action">
                   <button onClick={() => openRequest()}><UiIcon name="spark" />描述我的选房需求</button>
-                  {!!inset && advisor.ready && <span className="model-ready" role="status"><UiIcon name="ready" />智能大模型已就绪</span>}
+                  {!!inset && advisor.ready && <span className="model-ready" role="status"><UiIcon name="ready" />AI 已就绪</span>}
                 </div>
+                {editor === "phrase" && phraseOrigin === "start" && phrasePanel}
+                <ol className="start-steps" aria-label="选房步骤">
+                  <li><i>1</i><span><strong>选工作地</strong>——公司、园区或地铁站</span></li>
+                  <li><i>2</i><span><strong>设条件</strong>——通勤上限和生活配套，或一句话告诉 AI</span></li>
+                  <li><i>3</i><span><strong>比小区</strong>——看真实路线、评分和双人通勤，再决定先看哪套</span></li>
+                </ol>
+                <p className="start-trust">候选来自高德住宅地点，不含房源和价格；路线为高德规划估计。</p>
               </div>}
             {!!inset && !workplace && <button className="request-example" onClick={() => openRequest(exampleRequest)}>
               <UiIcon name="spark" /><span>试着说：“{exampleRequest}”</span>
             </button>}
+            {!!inset && !workplace && editor === "phrase" && phraseOrigin === "example" &&
+              <div className="phrase-slot-example">{phrasePanel}</div>}
             {!inset && trace}
             {comparison && !comparisonPending && view === "列表" && <Conclusion items={leaders} values={values}
               order={order} weight={weight} mode={travel} partner={pairMap?.routes} pair={pairActive} paired={!!pairState.ids.length}

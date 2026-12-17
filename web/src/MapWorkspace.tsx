@@ -64,6 +64,7 @@ export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, re
     [comparison, pairRoutes, pairDestination, selection, requirements, selectedHomes, workplace, trip, scores],
   );
   const [mapStatus, setMapStatus] = useState<AMapStatus>("checking");
+  const [legendOpen, setLegendOpen] = useState(false);
   const workspaceRef = useRef<HTMLElement>(null);
   const toolbarRef = useRef<HTMLDivElement>(null);
 
@@ -99,9 +100,7 @@ export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, re
     ? "高德地图已连接"
     : mapStatus === "loading" || mapStatus === "checking"
       ? "正在连接高德地图"
-      : mapStatus === "error"
-        ? "高德地图连接失败"
-        : "高德地图待配置";
+      : "地图暂不可用";
   return (
     <section className="map-workspace" id="map-title" aria-label={heading} ref={workspaceRef}>
       <div className="map-toolbar" ref={toolbarRef}>
@@ -138,25 +137,34 @@ export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, re
           requestAnimationFrame(() => document.querySelector(".home-strip [aria-pressed=true]")?.scrollIntoView({ block: "nearest", inline: "center" }));
         }} scene={scene} onStatusChange={setMapStatus} />
         <div className="map-context">
-          {workplace && !trip && mapStatus === "ready" && <div className="map-range-label" role="group" aria-label="工作地步行估算圈">
-            <span title="按每分钟步行 75 米估算直线半径">步行估算</span>
-            {walkingMinutes.map(minutes => {
-              const radiusM = minutes * walkingMetersPerMinute;
-              const active = selection.rangeVisible && selection.radiusM === radiusM;
-              return <button key={minutes} aria-pressed={active}
-                onClick={() => onChange({ rangeVisible: !active, radiusM })}>{minutes} 分</button>;
-            })}
-            {selection.rangeVisible && <small>工作地直线半径 {selection.radiusM} 米 · 未计绕行</small>}
+          <span className="map-context-status" data-testid="map-provider-status" data-status={mapStatus}>{mapStatusLabel}</span>
+        </div>
+        {((workplace && !trip && mapStatus === "ready") || scene.ranges.length === 2 || scene.links.length > 0) && <div className="map-legend-stack">
+          {workplace && !trip && mapStatus === "ready" && <div className="map-range-label" role="group" aria-label="工作地步行估算圈" data-open={legendOpen}>
+            <button type="button" className="map-range-toggle" aria-expanded={legendOpen} onClick={() => setLegendOpen(open => !open)}>
+              <span title="按每分钟步行 75 米估算直线半径">步行估算</span>
+              {selection.rangeVisible && <b>{Math.round(selection.radiusM / walkingMetersPerMinute)} 分</b>}
+              <UiIcon name="down" />
+            </button>
+            {legendOpen && <div className="map-range-options">
+              {walkingMinutes.map(minutes => {
+                const radiusM = minutes * walkingMetersPerMinute;
+                const active = selection.rangeVisible && selection.radiusM === radiusM;
+                return <button key={minutes} aria-pressed={active}
+                  onClick={() => onChange({ rangeVisible: !active, radiusM })}>{minutes} 分</button>;
+              })}
+              {selection.rangeVisible && <button type="button" className="map-range-off" onClick={() => onChange({ rangeVisible: false })}>关闭圈</button>}
+              {selection.rangeVisible && <small>工作地直线半径 {selection.radiusM} 米 · 未计绕行</small>}
+            </div>}
           </div>}
           {(scene.ranges.length === 2 || scene.links.length > 0) && <div className="spatial-key">
             {scene.ranges.length === 2 && <span><i />甲 <i />乙 · 深色交叠为步行估算共达区</span>}
             {scene.links.length > 0 && <span>点线 · 配套直线（{scene.links.length}）</span>}
           </div>}
-          <span className="map-context-status" data-testid="map-provider-status" data-status={mapStatus}>{mapStatusLabel}</span>
-        </div>
+        </div>}
       </div>
       {!!inset && !workplace && mapStatus === "ready" && <div className="network-ready" style={{bottom: inset + 12}}>
-        <UiIcon name="spark" /> 空间智能 · 真实通勤路网已接入
+        <UiIcon name="spark" /> 已接入高德真实路线
       </div>}
       {children}
     </section>

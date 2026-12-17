@@ -255,14 +255,16 @@ export function LocationPicker({
       .then(loadedSdk => {
         if (!active) return;
         if (!loadedSdk) {
+          console.warn("[map] AMap JS SDK did not load; map configuration may be disabled.");
           setUnconfigured(true);
-          setConnectionError("高德地图未配置，暂时无法搜索地点。");
+          setConnectionError("地图暂时加载不出来，请检查网络后刷新页面。");
           return;
         }
         setSdk(loadedSdk);
       })
-      .catch(() => {
-        if (active) setConnectionError("高德地图连接失败，请刷新后重试。");
+      .catch(cause => {
+        console.warn("[map] Failed to fetch map configuration.", cause);
+        if (active) setConnectionError("地图暂时加载不出来，请检查网络后刷新页面。");
       });
     return () => {
       active = false;
@@ -444,11 +446,11 @@ export function LocationPicker({
         {!workplace.entranceConfirmed && !comparing && <button onClick={() => onWorkplaceChange({ ...workplace, entranceSource: "user", entranceConfirmed: true })}>确认点位</button>}
       </div> : <>
         <PlaceSearchField title="工作地" query={workQuery} setQuery={(value, composing) => changeQuery(value, !composing)} search={workSearch.search}
-          loading={workSearch.loading} error={connectionError || positionError || workSearch.error} results={workSearch.results}
+          loading={workSearch.loading} error={positionError || workSearch.error} results={workSearch.results}
           onSelect={poi => setWorkplaceFromPoi(poi)}
           buttonLabel="搜索工作地" onLocate={locate} locating={locating} />
-        {matching && <small role="status">{workSearch.results.length ? "请从高德结果中选择工作地，选定后继续选房。" :
-          workSearch.error || connectionError ? "请修改工作地名称后重试，已保留选房偏好。" : "正在匹配工作地…"}</small>}
+        {matching && !connectionError && <small role="status">{workSearch.results.length ? "请从高德结果中选择工作地，选定后继续选房。" :
+          workSearch.error ? "请修改工作地名称后重试，已保留选房偏好。" : "正在匹配工作地…"}</small>}
         {!sdk && !connectionError && <small role="status">正在连接高德地图…</small>}
         {panel && createPortal(<div className="fallback-links">
           <button aria-expanded={picking} onClick={() => {

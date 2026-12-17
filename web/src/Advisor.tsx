@@ -165,6 +165,7 @@ export function Recommendation({ items, scores, focus, preferences, commute, aiM
   const [best, second] = choices;
   if (!best) return <p>暂无已核实且符合必选条件的小区。请核对通勤端点，或查看下方放宽建议。</p>;
   const delta = second ? second.seconds - best.seconds : 0;
+  const monthlyDelta = second && delta !== 0 ? Math.max(1, Math.round(Math.abs(delta) * 44 / 60)) : null;
   const payload = JSON.stringify({
     mode:aiMode, focus:metric, preferences, weight:eligible[0].weight,
     commute:!second ? "single" : delta > 0 ? "faster" : delta < 0 ? "slower" : "same",
@@ -174,20 +175,20 @@ export function Recommendation({ items, scores, focus, preferences, commute, aiM
   });
   const tied = choices.filter(c => c.value === best.value && c.seconds === best.seconds && (!byGoal || c.within === best.within));
   return <div className="recommendation">
-    <strong>{best.value == null ? "暂按通勤排序" : !second ? "仅一处可核实" : tied.length > 1 ? "并列推荐" : "优先看"} · {tied.map(c => c.label).join("、")}</strong>
-    {second && delta !== 0 && <p>按每月 22 天、往返同耗时估算，首选比{second.label}每月{delta > 0 ? "节省" : "多花"}约 {Math.max(1,Math.round(Math.abs(delta)*44/60))} 分钟。</p>}
+    <strong className="recommendation-title">{best.value == null ? "暂按通勤排序" : !second ? "仅一处可核实" : tied.length > 1 ? "并列推荐" : "优先看"} · {tied.map(c => c.label).join("、")}</strong>
+    {second && delta !== 0 && monthlyDelta != null && <p className="recommendation-key">按每月 22 天、往返同耗时估算，首选比{second.label}每月{delta > 0 ? "节省" : "多花"}约 <b>{monthlyDelta} 分钟</b>。</p>}
     {second && best.count != null && second.count != null && best.count !== second.count &&
-      <p>相比{second.label}，首选在直线 800 米内{best.count > second.count ? "多" : "少"}覆盖 {Math.abs(best.count-second.count)} 类配套。</p>}
+      <p className="recommendation-note">相比{second.label}，首选在直线 800 米内{best.count > second.count ? "多" : "少"}覆盖 {Math.abs(best.count-second.count)} 类配套。</p>}
     {aiMode && <Interpretation key={payload} payload={payload} names={best.label} />}
-    {hasPreferences && best.value != null && <p>首选单程 {duration(best.seconds)}，直线 800 米内覆盖 {best.value}/{wanted.length} 类指定配套。
+    {hasPreferences && best.value != null && <p className="recommendation-note">首选单程 {duration(best.seconds)}，直线 800 米内覆盖 {best.value}/{wanted.length} 类指定配套。
       {second && second.value != null && best.value > second.value && <>比{second.label}多覆盖 {best.value - second.value} 类。</>}</p>}
-    <p>{byGoal && "先看通勤目标内的小区。"}按{hasPreferences ? "直线 800 米内的" + wanted.join("、") + "覆盖数" : priorities[metric]}比较 {choices.length}/{items.length} 个小区
+    <p className="recommendation-note">{byGoal && "先看通勤目标内的小区。"}按{hasPreferences ? "直线 800 米内的" + wanted.join("、") + "覆盖数" : priorities[metric]}比较 {choices.length}/{items.length} 个小区
       {choices.length < items.length && "，未达标或缺证据的候选不参与"}。{!focus && metric === "commute" && "配套未查齐，先比较通勤。"}
       {second && best.value != null && second.value === best.value && best.seconds < second.seconds && "指标相同，优先通勤更短者。"}</p>
-    {incomplete && <p>仅 {choices.filter(c => c.value != null).length} 个小区有完整偏好数据。缺项未按零分处理，可在卡片上单独补查。</p>}
+    {incomplete && <p className="recommendation-note">仅 {choices.filter(c => c.value != null).length} 个小区有完整偏好数据。缺项未按零分处理，可在卡片上单独补查。</p>}
     {choices.slice(0, 3).map((c, i) => {
       const delta = c.seconds - best.seconds;
-      return <p key={i}>{c.label} · {c.description}
+      return <p className="recommendation-choice" key={i}><strong>{c.label}</strong> · {c.description}
         {byGoal && (c.within == null ? " · 目标待核实" : c.within ? " · 目标内" : " · 超出期望")}
         {metric !== "commute" && " · 通勤 " + duration(c.seconds)}
         {i > 0 && (delta ? "，比首位" + (delta > 0 ? "多" : "少") + duration(Math.abs(delta)) : "，通勤相同")}

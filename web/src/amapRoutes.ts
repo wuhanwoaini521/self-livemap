@@ -266,7 +266,7 @@ export async function calculateAMapEvidence(
   progress: (message: string) => void, mode: Evidence["mode"] = "walking",
 ): Promise<Evidence[]> {
   const config = await fetchAMapJsApiConfig();
-  if (!config.enabled) throw new Error("高德地图未配置，请先配置 JS API Key 和安全密钥。");
+  if (!config.enabled) throw new Error("地图暂时加载不出来，请检查网络后刷新页面。");
   const sdk = await loadAMap(config);
   const results = [...previous];
   const jobs = homes.flatMap(home => categories

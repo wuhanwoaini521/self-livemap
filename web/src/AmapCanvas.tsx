@@ -191,34 +191,33 @@ function createOverlays(sdk: AMapSdk, scene: MapScene, pick: Props["onPick"]) {
   return { overlays, fitOverlays, hasMarkers: confirmedMarkers.length > 0 };
 }
 
+const MAP_UNAVAILABLE_TITLE = "地图暂时加载不出来";
+const MAP_UNAVAILABLE_DETAIL = "请检查网络后刷新页面。你可以先描述选房需求，或稍后再试。";
+
 function MapNotice({ status, hasMarkers, hasRoutes, hasRouteEvidence }: { status: AMapStatus; hasMarkers: boolean; hasRoutes: boolean; hasRouteEvidence: boolean }) {
   if (status === "ready" && (hasRoutes || !hasRouteEvidence)) return null;
 
   const content = (() => {
     switch (status) {
       case "checking":
-        return { title: "正在读取高德地图配置", detail: "正在检查 API 服务中的地图凭据。" };
+        return { title: "正在加载地图", detail: "正在读取地图配置，请稍候。" };
       case "not-configured":
-        return {
-          title: "高德地图尚未配置",
-          detail: "请检查 api/.env 中的 AMAP_JS_API_KEY 和 AMAP_SECURITY_JS_CODE，并使用 --env-file .env 重启 API。",
-        };
-      case "loading":
-        return { title: "正在加载地图底图", detail: "首次加载需要从高德地图服务读取在线资源。" };
       case "error":
-        return {
-          title: "暂时无法加载地图底图",
-          detail: "请检查 /api/v1/map-config、/_AMapService 代理、高德域名白名单和网络，修复后刷新页面。",
-        };
+        return { title: MAP_UNAVAILABLE_TITLE, detail: MAP_UNAVAILABLE_DETAIL };
+      case "loading":
+        return { title: "正在加载地图底图", detail: "首次加载可能需要一点时间。" };
       case "ready":
         return hasMarkers
           ? { title: "暂无可绘制的路线", detail: "高德未返回当前场景的路线轨迹。" }
           : { title: "在地图上看看未来的家", detail: "选好工作地和小区，地图会标出它们的位置。" };
     }
   })();
+  const devHint = status === "not-configured"
+    ? "开发者：地图配置未启用"
+    : status === "error" ? "开发者：地图脚本加载或初始化失败" : undefined;
 
   return (
-    <div className={"map-empty" + (status === "ready" && hasMarkers ? " no-geometry" : "")} role="status">
+    <div className={"map-empty" + (status === "ready" && hasMarkers ? " no-geometry" : "")} role="status" title={devHint}>
       {!hasMarkers && <img src="/favicon.svg" width="42" height="42" alt="" />}
       {(!hasMarkers || status !== "ready") && <h3>{content.title}</h3>}
       <p>{content.detail}</p>
@@ -263,6 +262,7 @@ export function AmapCanvas({ scene, inset, onStatusChange, onPick }: Props) {
         const config = await fetchAMapJsApiConfig();
         if (!active) return;
         if (!config.enabled) {
+          console.warn("[map] AMap JS API is not enabled in the backend map configuration.");
           updateStatus("not-configured");
           return;
         }
@@ -299,7 +299,8 @@ export function AmapCanvas({ scene, inset, onStatusChange, onPick }: Props) {
         fittedScene.current = "";
         setMapState(instance);
         map.on("complete", () => updateStatus("ready"));
-      } catch {
+      } catch (cause) {
+        console.warn("[map] Failed to load or initialize AMap JS API.", cause);
         updateStatus("error");
       }
     }

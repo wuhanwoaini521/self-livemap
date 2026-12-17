@@ -51,23 +51,23 @@ export function Trace(p: {
   const lost = p.routes.length - valid.length;
   const busy = p.planning || p.pairBusy;
   const steps: Step[] = [
-    ["解析约束", p.parsing ? "busy" : p.rejected ? "warn" : "done",
+    ["理解你的条件", p.parsing ? "busy" : p.rejected ? "warn" : "done",
       p.parsing ? "理解中" : p.rejected ? "请核对输入" : p.constraints + " 项条件"],
-    ["计算真实路网", busy ? "busy" : lost || p.pairError || (p.error && !p.routes.length) ? "warn" : valid.length ? "done" : "wait",
+    ["计算真实路线", busy ? "busy" : lost || p.pairError || (p.error && !p.routes.length) ? "warn" : valid.length ? "done" : "wait",
       busy ? (p.pairBusy ? "双人推演中" : p.progress) : p.pairError ? "双人待重试" : lost ? lost + " 条待补" :
         valid.length ? new Set(valid.filter(r => r.category === "commute").map(r => r.homeId)).size + " 个小区" : p.error ? "请重试" : "等待选点"],
-    ["叠加 1km 配套", pending ? "busy" : failed ? "warn" : done ? "done" : "wait",
+    ["查看周边配套", pending ? "busy" : failed ? "warn" : done ? "done" : "wait",
       pending ? done + "/" + (done + pending + failed) + " 项" : failed ? failed + " 项暂缺" : done ? done + " 项已查" : "按需查询"],
-    ["得出最优解", p.error ? "warn" : p.evaluating || pending || busy ? "busy" : !p.ready ? "wait" : p.eligible ? "done" : "warn",
+    ["选出更合适的", p.error ? "warn" : p.evaluating || pending || busy ? "busy" : !p.ready ? "wait" : p.eligible ? "done" : "warn",
       p.error ? "待重试" : p.evaluating || busy ? "重算中" : pending ? "暂排" : !p.ready ? "等待证据" :
         p.eligible ? p.eligible + " 个可比" : "暂无达标项"],
   ];
   const active = steps.find(s => s[1] === "busy") ?? steps.find(s => s[1] === "warn") ?? steps[3];
   const open = !p.mobile || expanded;
-  return <section className="agent-trace" aria-label="空间推演链">
+  return <section className="agent-trace" aria-label="AI 选房过程">
     {p.mobile ? <button aria-expanded={open} onClick={() => setExpanded(!expanded)}>
-      <UiIcon name="spark" /> 空间推演 · {active[0]} <span>{active[2]} <UiIcon name="down" /></span>
-    </button> : <strong><UiIcon name="spark" /> Agent 空间推演链</strong>}
+      <UiIcon name="spark" /> AI 已帮你比过 · {active[0]} <span>{active[2]} <UiIcon name="down" /></span>
+    </button> : <strong><UiIcon name="spark" /> AI 是怎么选的</strong>}
     {open && <ol>{steps.map(([name, phase, info], index) =>
       <li key={name} data-phase={phase}><i>{phase === "done" ? <UiIcon name="check" /> : phase === "warn" ? "!" : phase === "busy" ? "…" : index+1}</i>
         {name}<small title={info}>{info}</small></li>)}</ol>}
@@ -90,8 +90,8 @@ export function Conclusion(p: {
   const partner = p.pair && best ? p.partner?.find(item => item.homeId === best.homeId) : undefined;
   const change = p.mode === "riding" ? "walking" : "riding";
   const chips: [Intent, string][] = [["travel", "改用" + travelLabels[change]],
-    ["weight", p.weight > 30 ? "重生活配套" : "重通勤"]];
-  if (!p.pair && p.values.size) chips.push(["pair", p.paired ? "双人折中" : "设置双人折中"]);
+    ["weight", p.weight > 30 ? "更看重配套" : "重通勤"]];
+  if (!p.pair && p.values.size) chips.push(["pair", p.paired ? "双人折中" : "和同伴一起选"]);
   return <section className="agent-conclusion" aria-label="AI 决策建议">
     <strong>{best && metric ? <>{p.pair ? "双人折中" : p.order} · {best.label}</> : "暂无可核实的达标方案"}</strong>
     {best && metric && <p>{partner ? "甲 " : "首选通勤 "}{duration(metric.seconds)}{partner && " · 乙 " + duration(partner.durationSec)}{metric.total != null ? " · 综合 " + metric.total + " 分" : " · 配套待补齐"}

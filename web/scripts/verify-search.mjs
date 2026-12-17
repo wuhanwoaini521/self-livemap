@@ -110,14 +110,22 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     assert.equal(await page.locator(".location-picker").getAttribute("data-has-workplace"), "false");
     assert.equal(await page.getByPlaceholder("输入公司、园区或地铁站").isVisible(), true);
-    assert.equal(await page.locator(".workbench-toolbar .ai-entry").isVisible(), true);
-    assert.deepEqual(await page.locator(".workbench-toolbar button:visible").evaluateAll(nodes =>
-      nodes.map(node => node.classList.contains("ai-entry"))), [true], "top bar should only show the AI entry");
+    assert.equal(await page.locator(".workbench-toolbar .ai-entry").count(), 0, "top bar AI entry should be hidden before a workplace is chosen");
+    const startAiButton = page.locator(".start-panel .start-action button");
+    assert.equal(await startAiButton.isVisible(), true);
+    assert.match(await startAiButton.innerText(), /描述我的选房需求/);
+    assert.equal(await page.locator(".start-steps li").count(), 3, "start panel should explain the three steps");
+    await page.getByText("候选来自高德住宅地点，不含房源和价格；路线为高德规划估计。").waitFor();
     assert.equal(await page.locator(".workbench-control-row").count(), 0);
     assert.equal(await page.getByRole("button", { name: /权重/ }).count(), 0);
     assert.equal(await page.getByLabel("通勤方式").count(), 0);
     assert.equal(await page.getByLabel("通勤上限").count(), 0);
     assert.equal(await page.getByRole("button", { name: /修改筛选/ }).count(), 0);
+    if (width >= 900) {
+      const slogan = await page.locator(".start-panel > p").first().innerText();
+      assert.equal(slogan.startsWith("0"), false, `desktop start slogan should not begin with 0: ${slogan}`);
+      assert.equal((await page.locator("body").innerText()).includes("0比较真实路线"), false);
+    }
     if (width < 900) {
       await page.waitForTimeout(300);
       const sheet = await page.locator(".decision-sheet").boundingBox();
@@ -136,11 +144,51 @@ try {
           const box = button.getBoundingClientRect();
           return box.width > 0 && box.left >= 0 && box.right <= innerWidth;
         })));
+      if (width === 360 || width === 390) {
+        const scenarioLayout = await page.locator(".quick-start-row .scenario-row").evaluate(node => {
+          const buttons = [...node.querySelectorAll("button")];
+          const rects = buttons.map(button => button.getBoundingClientRect());
+          const styles = buttons.map(button => getComputedStyle(button));
+          return {
+            count: buttons.length,
+            equalWidths: Math.max(...rects.map(r => r.width)) - Math.min(...rects.map(r => r.width)) <= 1.5,
+            minHeight: Math.min(...rects.map(r => r.height)),
+            minFont: Math.min(...styles.map(style => parseFloat(style.fontSize))),
+            gaps: rects.slice(1).map((rect, index) => rect.left - rects[index].right),
+            overflow: node.scrollWidth > node.clientWidth || buttons.some(button => button.scrollWidth > button.clientWidth + 1),
+            inside: rects.every(rect => rect.left >= 0 && rect.right <= innerWidth),
+          };
+        });
+        assert.equal(scenarioLayout.count, 3);
+        assert.equal(scenarioLayout.equalWidths, true, `scenario chips should align in equal columns at ${width}px`);
+        assert.ok(scenarioLayout.minHeight >= 40, `scenario chips should be at least 40px tall at ${width}px`);
+        assert.ok(scenarioLayout.minFont >= 13, `scenario chip text should be at least 13px at ${width}px`);
+        assert.ok(scenarioLayout.gaps.every(gap => gap >= 8), `scenario chips need at least 8px spacing at ${width}px`);
+        assert.equal(scenarioLayout.overflow, false);
+        assert.equal(scenarioLayout.inside, true);
+      }
       if (width === 390) {
         await page.locator(".request-example").click();
         assert.equal(await page.getByLabel("一句话设置条件").inputValue(), "我在大连海事大学上班，步行不超过20分钟，周边要方便买菜");
         await btn("AI 理解需求").waitFor();
         assert.equal(aiRequests.length, 0);
+        const examplePanel = await page.locator(".phrase-slot-example .phrase-panel").boundingBox();
+        const exampleButton = await page.locator(".request-example").boundingBox();
+        assert.ok(examplePanel && exampleButton && examplePanel.y >= exampleButton.y + exampleButton.height - 1,
+          "example prompt should open the AI panel just below the example strip inside the drawer");
+        await btn("取消").click();
+        const topbarBefore = await page.locator(".location-picker").boundingBox();
+        await page.locator(".start-panel .start-action button").click();
+        const startPanel = await page.locator(".start-panel .phrase-panel").boundingBox();
+        const sheetWidth = await page.locator(".decision-sheet .decision-scroll").evaluate(node => {
+          const style = getComputedStyle(node);
+          return node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        });
+        assert.ok(startPanel && Math.abs(startPanel.width - sheetWidth) <= 1.5,
+          `start panel AI editor should match drawer content width: ${JSON.stringify({ startPanel, sheetWidth })}`);
+        const topbarAfter = await page.locator(".location-picker").boundingBox();
+        assert.deepEqual(topbarBefore, topbarAfter, "opening the AI editor in the drawer should not move the top bar");
+        await page.getByLabel("一句话设置条件").fill("步行不超过20分钟");
         await btn("取消").click();
       }
     }
@@ -197,7 +245,7 @@ try {
   assert.match(await page.locator(".workbench-weight").innerText(), /55%/);
   await page.getByLabel("小区排序").selectOption("配套最全");
   await page.locator(".agent-trace li[data-phase=done]").nth(3).waitFor();
-  await page.locator(".agent-chips").getByText("重生活配套").click();
+  await page.locator(".agent-chips").getByText("更看重配套").click();
   assert.equal(await weight.inputValue(), "30");
   await page.locator(".agent-baseline .agent-deltas").filter({hasText:"排名 ↑"}).waitFor();
   await btn("撤回推演").click();
@@ -296,6 +344,7 @@ try {
   assert.equal(await page.evaluate(() => window.routeCalls), 5);
   await btn(/规划第二人路线/).click();
   await page.getByText(/双方符合/).first().waitFor();
+  await page.getByText("为什么推荐它", { exact: true }).click();
   await page.getByText(/均衡度/).first().waitFor();
   await page.locator(".pair-route-key").waitFor();
   await page.getByText(/两人合计最短/).waitFor();
