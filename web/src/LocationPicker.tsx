@@ -1,3 +1,4 @@
+import { UiIcon } from "./UiIcon";
 import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import { wgs84togcj02 } from "coordtransform";
@@ -38,15 +39,6 @@ interface SearchState {
 const MAX_HOMES = 20;
 const MAX_RECOMMENDATIONS = 20;
 const NEIGHBORHOOD_SEARCH_RADIUS_M = 5000;
-
-const sceneIcons = {
-  commute: "M10 4a1.6 1.6 0 1 0 3.2 0A1.6 1.6 0 1 0 10 4M5 13l2-4 5-2 3 5 4 1m-7-6-2 7 5 3 1 5m-6-8-2 5-4 3",
-  pair: "M5 8a3 3 0 1 0 6 0 3 3 0 1 0-6 0M2 20v-2a6 5 0 0 1 12 0v2m1-15a3 3 0 1 1 0 6m2 3q5 0 5 6",
-  amenities: "M2 4h3l3 12h11l2-9H6M10 20h.5m6 0h.5",
-};
-function SceneIcon({ name }: { name: keyof typeof sceneIcons }) {
-  return <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d={sceneIcons[name]} /></svg>;
-}
 
 const HISTORY_KEY = "livemap.recentQueries";
 function recentQueries(): string[] {
@@ -393,10 +385,10 @@ export function LocationPicker({
   const sampleRecent = ["上海张江高科", "大连海事大学"];
   const mobileRecent = recent.length ? recent : (width >= 680 && !fallbackRecentCleared ? sampleRecent : []);
   const scenarios = <div className="scenario-row" role="group" aria-label="快捷场景和地点">
-        {mobile && !workplace && <span>快捷选房场景:</span>}
-        <button aria-pressed={activeScenario === "commute"} aria-label="单人通勤" onClick={() => runPreset("commute", "上海张江高科")}>{mobile && <SceneIcon name="commute" />}单人通勤</button>
-        <button aria-pressed={activeScenario === "pair"} aria-label="双人折中" onClick={() => runPreset("pair", "上海张江高科")}>{mobile && <SceneIcon name="pair" />}双人折中</button>
-        <button aria-pressed={activeScenario === "amenities"} aria-label="生活配套优先" onClick={() => runPreset("amenities", "上海张江高科")}>{mobile && <SceneIcon name="amenities" />}生活配套优先</button></div>;
+        {mobile && !workplace && <span><UiIcon name="bulb" />快捷选房场景：</span>}
+        <button aria-pressed={activeScenario === "commute"} aria-label="单人通勤" onClick={() => runPreset("commute", "上海张江高科")}>{mobile && <UiIcon name="commute" />}单人通勤</button>
+        <button aria-pressed={activeScenario === "pair"} aria-label="双人折中" onClick={() => runPreset("pair", "上海张江高科")}>{mobile && <UiIcon name="pair" />}双人折中</button>
+        <button aria-pressed={activeScenario === "amenities"} aria-label="生活配套优先" onClick={() => runPreset("amenities", "上海张江高科")}>{mobile && <UiIcon name="amenities" />}生活配套优先</button></div>;
   return (<>
     <aside className="filter-sidebar" aria-label="地点选择与生活半径筛选">
     <section className="location-picker" data-has-workplace={!!workplace} aria-label="工作地与筛选条件"
@@ -416,23 +408,23 @@ export function LocationPicker({
           {!workplace && !picking && !workSearch.results.length && !workSearch.loading && <>
           {mobile ? (mobileRecent.length > 0 ?
             <div className="shortcut-places" role="group" aria-label="最近搜索">
-              <span>最近搜索:</span>
-              {mobileRecent.slice(0, 1).map(term => <button key={term} title={term} onClick={() => { changeQuery(term); workSearch.search(term); }}>{term}</button>)}
+              <span><UiIcon name="clock" />最近搜索：</span>
+              {mobileRecent.slice(0, 1).map(term => <button key={term} title={term} onClick={() => { changeQuery(term); workSearch.search(term); }}><UiIcon name="pin" /><span>{term}</span></button>)}
               <button aria-label="清空最近搜索" onClick={() => {
                 setRecent([]);
                 setFallbackRecentCleared(true);
                 try { localStorage.removeItem(HISTORY_KEY); } catch { /* memory only */ }
               }}>清空</button>
-              {mobileRecent.slice(1).map(term => <button key={term} title={term} onClick={() => { changeQuery(term); workSearch.search(term); }}>{term}</button>)}
+              {mobileRecent.slice(1).map(term => <button key={term} title={term} onClick={() => { changeQuery(term); workSearch.search(term); }}><UiIcon name="pin" /><span>{term}</span></button>)}
             </div> :
             <div className="shortcut-places" role="group" aria-label="示例地点">
-              <span>示例地点:</span>
-              {sampleRecent.map(term => <button key={term} title={term} onClick={() => { changeQuery(term); workSearch.search(term); }}>{term}</button>)}
+              <span><UiIcon name="clock" />示例地点：</span>
+              {sampleRecent.map(term => <button key={term} title={term} onClick={() => { changeQuery(term); workSearch.search(term); }}><UiIcon name="pin" /><span>{term}</span></button>)}
             </div>) :
             [recent, ["大连海事大学", "北京中关村", "上海张江高科"].filter(item => !recent.includes(item))].map((items, index) => items.length > 0 &&
             <div key={index} className="shortcut-places" role="group" aria-label={index ? "示例地点" : "最近搜索"}>
               {!index && <span>最近</span>}
-              {items.map(term => <button key={term} title={term} onClick={() => { changeQuery(term); workSearch.search(term); }}>{term}</button>)}
+              {items.map(term => <button key={term} title={term} onClick={() => { changeQuery(term); workSearch.search(term); }}><UiIcon name="pin" /><span>{term}</span></button>)}
               {!index && <button aria-label="清空最近搜索" onClick={() => {
                 setRecent([]);
                 try { localStorage.removeItem(HISTORY_KEY); } catch { /* memory only */ }
@@ -459,12 +451,12 @@ export function LocationPicker({
           <button aria-expanded={picking} onClick={() => {
             changeQuery("");
             setPicking(!picking);
-          }}>{picking ? "收起地图" : "地图选点"}</button>
+          }}><UiIcon name="pin" />{picking ? "收起地图" : "地图选点"}</button>
           <button aria-expanded={manual} onClick={() => {
             changeQuery("");
             setManual(!manual);
             if (!manual) requestAnimationFrame(() => document.getElementById("home-search")?.focus());
-          }}>{manual ? "收起手动选择" : "手动选小区"}</button>
+          }}><UiIcon name="building" />{manual ? "收起手动选择" : "手动选小区"}</button>
         </div>, panel)}
         {picking && sdk && <PointPicker sdk={sdk} onPick={point => {
           changeQuery("");
@@ -554,7 +546,7 @@ export function PlaceSearchField({ title, query, setQuery, search, loading, erro
     }
   }}>
       <form className="search-line" onSubmit={event => { event.preventDefault(); setClosed(false); search(query); }}>
-        <span className="search-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="11" cy="11" r="7.2" /><path d="m16.4 16.4 4.6 4.6" /></svg></span>
+        <UiIcon name="search" />
         <input aria-label={title} type="search" id={onLocate ? "workplace-search" : "home-search"}
           value={query} placeholder={onLocate ? "输入公司、园区或地铁站" : "输入小区名称"}
           autoComplete="off" onFocus={() => setClosed(false)}
@@ -563,7 +555,7 @@ export function PlaceSearchField({ title, query, setQuery, search, loading, erro
           onChange={event => { setClosed(false); setQuery(event.currentTarget.value, composing.current); }} />
         <button type="submit" aria-label={buttonLabel}>{loading ? "搜索中" : "搜索"}</button>
         {onLocate && <button type="button" onClick={onLocate} aria-label="定位当前位置">
-          <svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" fill="none" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 0v4m0 16v4M0 12h4m16 0h4"/></svg>
+          <UiIcon name="locate" />
           <span>定位</span></button>}
       </form>
       {locating && <small role="status">正在获取位置…</small>}

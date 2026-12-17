@@ -45,8 +45,7 @@
 .score-details summary { cursor: pointer; list-style: none; }
 .score-details summary b { font-size: 22px; }
 .score-details summary span { font-size: 12px; margin-left: 6px; border-bottom: 1px dashed; }
-.score-details summary span::after { content: " ▾"; }
-.score-details[open] summary span::after { content: " ▴"; }
+.score-details[open] .ui-down { transform:rotate(180deg); }
 .score-details[open] { width: 100%; }
 .score-details[open] > div { background: #f2f6ee; border-radius: 10px; padding: 6px 12px; margin-top: 6px; }
 .score-details p { margin: 4px 0; line-height: 1.6; font-size: 13px; }

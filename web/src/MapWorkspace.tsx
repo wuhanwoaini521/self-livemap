@@ -1,3 +1,4 @@
+import { UiIcon } from "./UiIcon";
 import { places, travelLabels, type TravelMode } from "./types";
 import { useMemo, useState } from "react";
 import { AmapCanvas, type AMapStatus } from "./AmapCanvas";
@@ -76,7 +77,7 @@ export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, re
       <div className="map-toolbar">
         <div className="map-toolbar-leading">
           {!!inset && !workplace && mapStatus === "ready" && <div className="map-invitation">
-            <i aria-hidden="true" />请输入或选择工作地开始日常通勤对比
+            <UiIcon name="pin" />请输入或选择工作地开始日常通勤对比
           </div>}
           <div className="map-title-group">
             <h2 id="map-heading">{trip ? trip.home.label + " → " + trip.destination.label : heading}</h2>
@@ -87,7 +88,7 @@ export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, re
           </div>}
         </div>
         <details className="map-layer-menu">
-          <summary>地图图层</summary>
+          <summary>地图图层<UiIcon name="plus" /></summary>
           <div className="map-controls">
             {comparison && <label className="map-control-select"><span>查看小区</span><select value={selection.home} onChange={event => onChange({ home: event.target.value as MapSelection["home"], selectedRouteId: null })}>
               {comparison?.homes.map((home, index) => <option key={home.homeId} value={home.homeId}>定位 {candidateLabel(index)} · {home.label}</option>)}
@@ -101,7 +102,7 @@ export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, re
           </div>
         </details>
       </div>
-      <div aria-busy={busy} className="map-stage" aria-label="路线地图">
+      <div aria-busy={busy} className="map-stage" style={{ "--sheet-offset": `${inset}px` } as React.CSSProperties} aria-label="路线地图">
         <AmapCanvas inset={inset} onPick={id => {
           onChange({ home: id, selectedRouteId: null });
           requestAnimationFrame(() => document.querySelector(".home-strip [aria-pressed=true]")?.scrollIntoView({ block: "nearest", inline: "center" }));
@@ -125,7 +126,7 @@ export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, re
         </div>
       </div>
       {!!inset && !workplace && mapStatus === "ready" && <div className="network-ready" style={{bottom: inset + 12}}>
-        <span aria-hidden="true">✦</span> 空间智能 · 真实通勤路网已接入
+        <UiIcon name="spark" /> 空间智能 · 真实通勤路网已接入
       </div>}
       {children}
     </section>

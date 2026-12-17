@@ -1,3 +1,4 @@
+import { UiIcon } from "./UiIcon";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Conclusion, Delta, Trace, measurements, type Baseline, type Intent } from "./Agent";
 import { Drawer, type Snap } from "./Drawer";
@@ -584,20 +585,20 @@ export function App() {
               <div className="workbench-toolbar">
                 <div className="workbench-control-row">
                   {inset > 0 && <>
-                    <select className="mobile-control" aria-label="通勤方式" value={travel} disabled={calculating || evaluating}
+                    <div className="mode-select"><UiIcon name={travel} /><UiIcon name="down" /><select className="mobile-control" aria-label="通勤方式" value={travel} disabled={calculating || evaluating}
                       onChange={e => changeMode(e.target.value as TravelMode)}>
                       {(Object.keys(travelLabels) as TravelMode[]).map(mode => <option key={mode} value={mode}>{travelLabels[mode]}</option>)}
-                    </select>
-                    <select className="mobile-control" aria-label="通勤上限" disabled={calculating || evaluating}
+                    </select></div>
+                    <div className="limit-select"><UiIcon name="down" /><select className="mobile-control" aria-label="通勤上限" disabled={calculating || evaluating}
                       value={requirements[0].metric === "durationSec" ? requirements[0].maxValue / 60 : ""}
                       onChange={e => updateRequirement("commute", {metric:"durationSec", maxValue:Number(e.target.value) * 60})}>
                       {requirements[0].metric === "distanceM" && <option value="" disabled>{requirements[0].maxValue}米</option>}
                       {requirements[0].metric === "durationSec" && ![15,30,45,60].includes(requirements[0].maxValue / 60) &&
                         <option value={requirements[0].maxValue / 60}>{requirements[0].maxValue / 60}分</option>}
                       {[15,30,45,60].map(minutes => <option key={minutes} value={minutes}>≤{minutes}分</option>)}
-                    </select>
+                    </select></div>
                     <button className="mobile-control weight-summary" aria-expanded={editor === "weight"}
-                      onClick={() => setEditor(editor === "weight" ? null : "weight")}>权重：通勤 {weight}% <i className="weight-pipe" aria-hidden="true">|</i> <span>配套 {100 - weight}%</span></button>
+                      onClick={() => setEditor(editor === "weight" ? null : "weight")}>权重：通勤 {weight}% <span className="accessible-hint">|</span><UiIcon name="split" /> <span>配套 {100 - weight}%</span></button>
                   </>}
                   <div className="travel-controls">
                     <div className="workbench-mode" role="group" aria-label="通勤方式">
@@ -614,12 +615,12 @@ export function App() {
                   <div className="weight-controls">
                     <label className="workbench-weight" data-open={editor === "weight"}>通勤 {weight}% <input type="range" min="10" max="90" step="5"
                       value={weight} aria-label="通勤评分权重" onChange={event => { setPairSort(false); setWeight(Number(event.currentTarget.value)); }} /> 配套 {100-weight}%</label>
-                    <button className="filter-entry" aria-expanded={editor === "filters"} onClick={() => setEditor(editor === "filters" ? null : "filters")}>{editor === "filters" ? "收起筛选" : "修改筛选"}</button>
+                    <button className="filter-entry" aria-expanded={editor === "filters"} onClick={() => setEditor(editor === "filters" ? null : "filters")}>{editor === "filters" ? "收起筛选" : "修改筛选"}<UiIcon name="filters" /></button>
                   </div>
                 </div>
                 <div className="workbench-actions">
                   <div>
-                    <button className="ai-entry" aria-expanded={editor === "phrase"} onClick={() => setEditor(editor === "phrase" ? null : "phrase")}><span aria-hidden="true">✦ </span>{inset ? "AI 选房" : "AI 智能选房"}<span className="accessible-hint"> · 一句话设置条件</span></button>
+                    <button className="ai-entry" aria-expanded={editor === "phrase"} onClick={() => setEditor(editor === "phrase" ? null : "phrase")}><UiIcon name="spark" />{inset ? "AI 选房" : "AI 智能选房"}<span className="accessible-hint"> · 一句话设置条件</span></button>
                   </div>
 
                 </div>
@@ -771,14 +772,14 @@ export function App() {
               {!workplace && <div className="start-panel">
                 <span>通勤选房</span>
                 <h2>从工作地出发，<br />找到合适的家。</h2>
-                <p>{inset ? <><span className="hero-sparkle" aria-hidden="true">✦</span>空间智能 Agent 深度推演 · 真实路网通勤 × 周边配套多维对比</> : "比较真实路线、周边配套和两个人的通勤时间。"}</p>
+                <p>{inset ? <><UiIcon name="spark" />空间智能 Agent 深度推演 · 真实路网通勤 × 周边配套多维对比</> : "比较真实路线、周边配套和两个人的通勤时间。"}</p>
                 <div className="start-action">
-                  <button onClick={() => openRequest()}><span className="cta-sparkle" aria-hidden="true">✦</span>描述我的选房需求</button>
-                  {!!inset && advisor.ready && <span className="model-ready" role="status"><i aria-hidden="true">✓</i>智能大模型已就绪</span>}
+                  <button onClick={() => openRequest()}><UiIcon name="spark" />描述我的选房需求</button>
+                  {!!inset && advisor.ready && <span className="model-ready" role="status"><UiIcon name="ready" />智能大模型已就绪</span>}
                 </div>
               </div>}
             {!!inset && !workplace && <button className="request-example" onClick={() => openRequest(exampleRequest)}>
-              <span aria-hidden="true">✦</span><span>试着说：“{exampleRequest}”</span>
+              <UiIcon name="spark" /><span>试着说：“{exampleRequest}”</span>
             </button>}
             {!inset && trace}
             {comparison && !comparisonPending && view === "列表" && <Conclusion items={leaders} values={values}
@@ -970,7 +971,7 @@ function RequirementLimitControl({ requirement, travel, disabled, onMode, onLimi
           else event.currentTarget.value = String(value);
         }} onKeyDown={event => { if (event.key === "Enter") event.currentTarget.blur(); }} />{unit === 1 ? "m" : "分钟"}</label>}
       <button role="switch" aria-label={`将${label}设为必须条件`} disabled={disabled} aria-checked={required}
-        onClick={() => onRequiredChange(!required)}>{required ? "✓ 必须" : "仅对比"}</button>
+        onClick={() => onRequiredChange(!required)}>{required ? <><UiIcon name="check" /> 必须</> : "仅对比"}</button>
       {!commute && <button disabled={disabled} aria-label={`移除${label}`} onClick={onRemove}>×</button>}
     </div>
     {commute && metric === "distanceM" && <small>按步行路线距离筛选。选择下方分钟数可改为限时，切换骑行或公交默认 30 分钟。</small>}

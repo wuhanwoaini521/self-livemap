@@ -1,3 +1,4 @@
+import { UiIcon } from "./UiIcon";
 import { useState } from "react";
 import type { ComparisonResponse, Evidence, HomeResult, Requirement, TravelMode } from "./types";
 import { travelLabels } from "./types";
@@ -65,10 +66,10 @@ export function Trace(p: {
   const open = !p.mobile || expanded;
   return <section className="agent-trace" aria-label="空间推演链">
     {p.mobile ? <button aria-expanded={open} onClick={() => setExpanded(!expanded)}>
-      ✦ 空间推演 · {active[0]} <span>{active[2]} {expanded ? "▴" : "▾"}</span>
-    </button> : <strong>✦ Agent 空间推演链</strong>}
+      <UiIcon name="spark" /> 空间推演 · {active[0]} <span>{active[2]} <UiIcon name="down" /></span>
+    </button> : <strong><UiIcon name="spark" /> Agent 空间推演链</strong>}
     {open && <ol>{steps.map(([name, phase, info], index) =>
-      <li key={name} data-phase={phase}><i>{phase === "done" ? "✓" : phase === "warn" ? "!" : phase === "busy" ? "…" : index+1}</i>
+      <li key={name} data-phase={phase}><i>{phase === "done" ? <UiIcon name="check" /> : phase === "warn" ? "!" : phase === "busy" ? "…" : index+1}</i>
         {name}<small title={info}>{info}</small></li>)}</ol>}
     {!!failed && !pending && <button className="poi-retry" onClick={p.retry}>补查暂缺配套 · {failed} 项</button>}
   </section>;

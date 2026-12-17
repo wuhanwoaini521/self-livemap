@@ -1,3 +1,4 @@
+import { UiIcon } from "./UiIcon";
 import { useEffect, useRef, type PointerEvent, type ReactNode } from "react";
 
 const stops = ["collapsed", "half", "full"] as const;
@@ -58,7 +59,7 @@ export function Drawer({ snap, onSnap, onInset, count, children }: {
         if (!event.detail || !suppressClick.current) onSnap(stops[(stops.indexOf(snap) + 1) % 3]);
       }}>
       <i />{count ? count + " 个候选小区" : "住这儿 · 日常路线对比"}
-      <span>{snap === "full" ? "收起看地图" : snap === "half" ? "展开列表" : "查看列表"}</span>
+      <span>{snap === "full" ? "收起看地图" : snap === "half" ? "展开列表" : "查看列表"}<UiIcon name="arrow" /></span>
     </button>
     <div className="decision-scroll">{children}</div>
   </aside>;

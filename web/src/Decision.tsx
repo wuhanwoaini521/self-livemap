@@ -1,3 +1,4 @@
+import { UiIcon } from "./UiIcon";
 import { useEffect, useState } from "react";
 import { fetchAMapJsApiConfig } from "./api";
 import { loadAMap, type AMapSdk } from "./amap";
@@ -151,7 +152,7 @@ export function PlanHistory({ plan, restore, describe }: {
     <button onClick={() => setSaved(active ? saved.filter(p => JSON.stringify(p) !== key) : add)}> {active ? "取消收藏" : "收藏当前方案"}</button>
     <button onClick={() => {setHistory([]);setSaved([]);}}>清空记录</button>
     {[...saved, ...history.filter(p => !saved.some(s => JSON.stringify(s) === JSON.stringify(p)))].map(p =>
-      <p key={JSON.stringify(p)}>{saved.includes(p) && "★ "}{p.rules.map(r => describe(r,p.mode)).join(" · ")} · 通勤权重 {p.weight}%
+      <p key={JSON.stringify(p)}>{saved.includes(p) && <UiIcon name="star" />}{p.rules.map(r => describe(r,p.mode)).join(" · ")} · 通勤权重 {p.weight}%
         {JSON.stringify(p) === key ? "（当前）" : <button onClick={() => restore(p)}>恢复方案</button>}</p>)}
   </details>;
 }

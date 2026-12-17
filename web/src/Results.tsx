@@ -1,3 +1,4 @@
+import { UiIcon } from "./UiIcon";
 import { useEffect, useReducer, useRef } from "react";
 import { nearbyServices, NeighborhoodSession, serviceTypes } from "./amapRoutes";
 import { homeKey } from "./Neighborhood";
@@ -105,7 +106,7 @@ export function ResultList({ items, scores, mode, picks, toggle, showMap, compar
         <span className="result-letter" aria-hidden="true">{candidateLabel(index)}</span>
         <h3 title={home.label}>{home.label}</h3>
         {s.idle ? <button onClick={() => lookup(home.homeId)}>查配套与评分 · ≤4 次</button> : <details className="score-details">
-          <summary><b>{s.total ?? (s.pending ? "计算中" : "待核实")}</b>{s.total != null && " 分"} <span>为什么是这个分</span></summary>
+          <summary><b>{s.total ?? (s.pending ? "计算中" : "待核实")}</b>{s.total != null && " 分"} <span>为什么是这个分<UiIcon name="down" /></span></summary>
           <div>
             <p>通勤分 <b>{s.commute ?? "待核实"} / 60</b>　每分钟扣 1 分，不足一分钟向上取整，最低 0 分。</p>
             <p>配套分 <b>{s.life ?? "待核实"} / 40</b>　直线 800 米内{ s.count == null ? "的配套尚未核实" : "有 " + s.count + " 类配套"}，每类 15 分，最多 40 分。</p>
@@ -136,7 +137,7 @@ export function ResultList({ items, scores, mode, picks, toggle, showMap, compar
         <button onClick={event => { event.stopPropagation(); showMap(home.homeId); }}>地图与路线</button>
         <button className="mobile-nearby" onClick={event => { event.stopPropagation(); details(home.homeId); }}>周边配套</button>
         <button aria-pressed={chosen} disabled={!chosen && picks.length >= 3}
-          onClick={() => toggle(home.homeId)}>{chosen ? "已加入 ✓" : picks.length >= 3 ? "已满 3 个" : "加入对比"}</button>
+          onClick={() => toggle(home.homeId)}>{chosen ? <>已加入 <UiIcon name="check" /></> : picks.length >= 3 ? "已满 3 个" : "加入对比"}</button>
       </footer>
     </article>;
   })}</div>;
