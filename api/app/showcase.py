@@ -28,7 +28,7 @@ def bucket(path: str):
         return "search"
     if path.startswith(("/_AMapService/v3/direction/", "/_AMapService/v4/direction/", "/_AMapService/v5/direction/")):
         return "route"
-    if path == "/api/v1/ai/interpret":
+    if path in {"/api/v1/ai/interpret", "/api/v1/ai/explain"}:
         return "ai"
     return None
 

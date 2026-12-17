@@ -143,7 +143,8 @@ export function ResultList({ items, scores, mode, picks, toggle, showMap, compar
   })}</div>;
 }
 
-export function CompareBar({ picks, scores, toggle, children }: {
+export function CompareBar({ quotes, picks, scores, toggle, children }: {
+  quotes: Record<string, string>;
   children: React.ReactNode;
   picks: string[]; scores: Scores; toggle: (id: string) => void;
 }) {
@@ -151,6 +152,7 @@ export function CompareBar({ picks, scores, toggle, children }: {
   const selected = picks.flatMap(id => scores.has(id) ? [scores.get(id)!] : []);
   if (!selected.length) return null;
   const rows = [
+    ...(selected.some(s => quotes[s.home.homeId]) ? [{title:"月租报价（自填）", values:selected.map(s => Number(quotes[s.home.homeId]) || null), format:(v:number|null) => v == null ? "待核实" : v + " 元"}] : []),
     { title: "通勤时间", values: selected.map(s => s.seconds), format: duration },
     ...categories.map((type, i) => ({ title: type.name, values: selected.map(s => s.amenities[i].meters),
       format: (_: number | null, index: number) => selected[index].amenities[i].text })),

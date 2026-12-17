@@ -1,3 +1,4 @@
+import { memoJob, record } from "./usage";
 import { useEffect, useRef, useState } from "react";
 import { places, type TravelMode, type Category, type Facility, type Requirement, type HomeResult, type ComparisonResponse } from "./types";
 import { duration, verifiedRoute, type useScores } from "./Results";
@@ -49,6 +50,7 @@ export function useAdvisor() {
         category, required, unit: metric === "durationSec" ? "minute" : "meter",
         value: metric === "durationSec" ? maxValue / 60 : maxValue,
       }));
+      record("ai");
       const response = await fetch("/api/v1/ai/interpret", {
         method: "POST", signal: controller.signal, headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text, current, session: session.current, focus: focus ?? "score", mode }),
@@ -92,7 +94,41 @@ export function useAdvisor() {
 
 type Scores = ReturnType<typeof useScores>;
 
-export function Recommendation({ items, scores, focus, preferences, commute }: {
+const topics = { commute:"通勤体验", coverage:"日常配套", verify:"现场核实", balance:"双人分工" };
+type Reading = { priority: keyof typeof topics; advice: string };
+const readOnce = memoJob<Reading>(() => true, 30 * 60_000, "savedAI");
+
+function Interpretation({ payload, names }: {payload: string; names: string}) {
+  const [reading, setReading] = useState<Reading>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  async function explain() {
+    setBusy(true);
+    setError("");
+    try {
+      setReading(await readOnce(payload, async () => {
+        record("ai");
+        const response = await fetch("/api/v1/ai/explain", {
+          method:"POST", headers:{"Content-Type":"application/json"}, signal:AbortSignal.timeout(35000),
+          body:JSON.stringify({...JSON.parse(payload), session:crypto.randomUUID()}),
+        });
+        if (!response.ok) throw Error(response.status === 429 ? "额度不足或请求繁忙" : "暂时无法解读");
+        return response.json();
+      }));
+    } catch (e) { setError((e instanceof Error ? e.message : "连接失败") + "，仍可查看上方规划指标。"); }
+    finally { setBusy(false); }
+  }
+  return <div className="reading">
+    {reading ? <><strong>AI 建议 · {topics[reading.priority]}</strong><p>{reading.advice}</p></> :
+      <><button disabled={busy} onClick={explain}>{busy ? "正在分析取舍…" : error ? "重试解读" : "AI 解读选房取舍"}</button>
+      <small>仅发送匿名相对指标和偏好，不查询地图。</small></>}
+    {error && <p role="alert">{error}</p>}
+    {reading && <small>针对{names}的看房建议，现场情况请实地核实。</small>}
+  </div>;
+}
+
+export function Recommendation({ items, scores, focus, preferences, commute, aiMode }: {
+  aiMode?: TravelMode;
   preferences: Facility[]; commute: Requirement;
   items: HomeResult[]; scores: Scores; focus: Focus | null;
 }) {
@@ -128,9 +164,21 @@ export function Recommendation({ items, scores, focus, preferences, commute }: {
   });
   const [best, second] = choices;
   if (!best) return <p>暂无已核实且符合必选条件的小区。请核对通勤端点，或查看下方放宽建议。</p>;
+  const delta = second ? second.seconds - best.seconds : 0;
+  const payload = JSON.stringify({
+    mode:aiMode, focus:metric, preferences, weight:eligible[0].weight,
+    commute:!second ? "single" : delta > 0 ? "faster" : delta < 0 ? "slower" : "same",
+    coverage:best.count == null || second?.count == null ? "unknown" :
+      best.count > second.count ? "more" : best.count < second.count ? "less" : "same",
+    incomplete:choices.some(c => c.count == null), balanced:null,
+  });
   const tied = choices.filter(c => c.value === best.value && c.seconds === best.seconds && (!byGoal || c.within === best.within));
   return <div className="recommendation">
     <strong>{best.value == null ? "暂按通勤排序" : !second ? "仅一处可核实" : tied.length > 1 ? "并列推荐" : "优先看"} · {tied.map(c => c.label).join("、")}</strong>
+    {second && delta !== 0 && <p>按每月 22 天、往返同耗时估算，首选比{second.label}每月{delta > 0 ? "节省" : "多花"}约 {Math.max(1,Math.round(Math.abs(delta)*44/60))} 分钟。</p>}
+    {second && best.count != null && second.count != null && best.count !== second.count &&
+      <p>相比{second.label}，首选在直线 800 米内{best.count > second.count ? "多" : "少"}覆盖 {Math.abs(best.count-second.count)} 类配套。</p>}
+    {aiMode && <Interpretation key={payload} payload={payload} names={best.label} />}
     {hasPreferences && best.value != null && <p>首选单程 {duration(best.seconds)}，直线 800 米内覆盖 {best.value}/{wanted.length} 类指定配套。
       {second && second.value != null && best.value > second.value && <>比{second.label}多覆盖 {best.value - second.value} 类。</>}</p>}
     <p>{byGoal && "先看通勤目标内的小区。"}按{hasPreferences ? "直线 800 米内的" + wanted.join("、") + "覆盖数" : priorities[metric]}比较 {choices.length}/{items.length} 个小区
@@ -180,7 +228,7 @@ export function ChangePreview({ comparison, rules, changes, modeChanged }: {
   return <p>复用已有路线，新增 {extra.length} 个达标小区{extra.length > 0 && " · " + extra.map(item => item.home.label).join("、")}。待核实项未计入。</p>;
 }
 
-function gains(comparison: ComparisonResponse, rules: Requirement[]) {
+export function gains(comparison: ComparisonResponse, rules: Requirement[]) {
   const required = rules.filter(r => r.required);
   return required.flatMap(rule => {
     const timed = rule.metric === "durationSec";
@@ -199,7 +247,8 @@ function gains(comparison: ComparisonResponse, rules: Requirement[]) {
   });
 }
 
-export function Advice({ comparison, rules, items, scores, focus, follow, apply, pair, openPair, preferences }: {
+export function Advice({ comparison, rules, items, scores, focus, follow, apply, pair, openPair, preferences, mode }: {
+  mode: TravelMode;
   preferences: Facility[];
   comparison: ComparisonResponse; rules: Requirement[]; items: HomeResult[]; scores: Scores;
   focus: Focus | null; follow?: () => void; apply: (rules: Requirement[]) => void;
@@ -214,7 +263,7 @@ export function Advice({ comparison, rules, items, scores, focus, follow, apply,
     </button>
     {expanded && <section className="decision-report" aria-label="选房决策报告">
       <header><strong>选房决策报告</strong>{follow && <button onClick={follow}>{focus ? "继续追问" : "告诉 AI 你的偏好"}</button>}</header>
-      <Recommendation items={items} scores={scores} focus={focus} preferences={preferences} commute={rules[0]} />
+      <Recommendation items={items} scores={scores} focus={focus} preferences={preferences} commute={rules[0]} aiMode={follow ? mode : undefined} />
       <h4>只放宽一项，能多选哪些小区？</h4>
       {options.length ? options.map(({rule, maxValue, extra, label}) => <div className="gain" key={rule.id + maxValue}>
         <button onClick={() => apply(rules.map(r => r === rule ? {...r, maxValue} : r))}>采用 · {label}</button>

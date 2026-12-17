@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { fetchAMapJsApiConfig } from "./api";
 import { loadAMap, type AMapSdk } from "./amap";
 import { calculateAMapEvidence } from "./amapRoutes";
-import { selectedWorkplace, PlaceSearchField, usePlaceSearch } from "./LocationPicker";
+import { residentialSearch, residentialPois, locationFromPoi, selectedWorkplace, PlaceSearchField, usePlaceSearch } from "./LocationPicker";
 import { duration, verifiedRoute } from "./Results";
 import { homeKey } from "./Neighborhood";
 import { travelLabels, type TravelMode, type Evidence, type LocationRef, type Requirement } from "./types";
@@ -11,7 +11,9 @@ import { travelLabels, type TravelMode, type Evidence, type LocationRef, type Re
 type Ranked = { index: number; status: "pass" | "over" | "unknown" };
 const labels = { pass: "双方符合", over: "第二人超时", unknown: "待核实" };
 
-export function PairPlanner({ homes, first, onSummary, onMapRoutes, onRanking }: {
+export function PairPlanner({ showHome, origin, allHomes, addHomes, rules, homes, first, onSummary, onMapRoutes, onRanking }: {
+  showHome: (id:string) => void;
+  origin: LocationRef; allHomes: LocationRef[]; rules: Requirement[]; addHomes: (homes: LocationRef[]) => void;
   homes: LocationRef[]; first: Evidence[];
   onRanking: (ids: string[], busy: boolean, error: boolean) => void;
   onSummary: (summary: string) => void;
@@ -20,6 +22,7 @@ export function PairPlanner({ homes, first, onSummary, onMapRoutes, onRanking }:
   const [sdk, setSdk] = useState<AMapSdk | null>(null);
   const [query, setQuery] = useState("");
   const [target, setTarget] = useState<LocationRef | null>(null);
+  const [nearby, setNearby] = useState<LocationRef[] | null>(null);
   const [minutes, setMinutes] = useState(30);
   const [mode, setMode] = useState<TravelMode>("walking");
   const [busy, setBusy] = useState(false);
@@ -41,7 +44,7 @@ export function PairPlanner({ homes, first, onSummary, onMapRoutes, onRanking }:
     const a = first.find(item => item.category === "commute" && item.homeId === home.id);
     const b = routes.get(keyOf(home));
     return { first: a && verifiedRoute(a) ? a.durationSec : null,
-      second: b && verifiedRoute(b) ? b.durationSec : null };
+      second: b && verifiedRoute({...b, origin:home}) ? b.durationSec : null };
   });
   const key = JSON.stringify({ minutes, candidates: data });
   const ready = !!target?.entranceConfirmed && homes.length > 0 && !missing.length;
@@ -68,6 +71,32 @@ export function PairPlanner({ homes, first, onSummary, onMapRoutes, onRanking }:
     onRanking(qualified.map(row => row.id), busy || (ready && report?.key !== key && !unavailable), unavailable);
   }, [qualified, busy, ready, report?.key, key, unavailable, onRanking]);
   const [best, nextBest] = qualified;
+  const shortest = [...qualified].sort((a,b) => a.sum - b.sum)[0];
+  const gap = (row: typeof best) => Math.abs(row.first - row.second);
+  const fairest = [...qualified].sort((a,b) => gap(a) - gap(b))[0];
+  const additions = nearby?.filter(candidate => !allHomes.some(h => h.id === candidate.id))
+    .slice(0, Math.min(3, 20 - allHomes.length));
+  const facilities = rules.filter(r => r.category !== "commute").length;
+  function discover() {
+    if (busy || !target || !sdk || origin.lng == null || origin.lat == null || target.lng == null || target.lat == null) return;
+    setBusy(true);
+    setMessage("正在查找两地中点附近的住宅…");
+    const city = origin.cityCode || target.cityCode || undefined;
+    residentialSearch(sdk, city, (origin.lng + target.lng)/2, (origin.lat + target.lat)/2, (status, result) => {
+      setBusy(false);
+      if (status !== "complete" && status !== "no_data") {
+        setMessage("检索失败，可重试或手动添加。");
+        return;
+      }
+      const unique = new Map<string, LocationRef>();
+      for (const poi of residentialPois(result.poiList?.pois ?? result.pois ?? [])) {
+        const h = locationFromPoi(poi, city);
+        if (h && h.id !== origin.id && h.id !== target.id && !unique.has(h.id)) unique.set(h.id, h);
+      }
+      setNearby([...unique.values()]);
+      setMessage("");
+    });
+  }
   let summary = "";
   if (best) {
     const gap = Math.abs(best.first - best.second);
@@ -97,15 +126,26 @@ export function PairPlanner({ homes, first, onSummary, onMapRoutes, onRanking }:
     } catch { setFailure("plan"); setMessage("路线暂不可用，请重试。"); }
     finally { setBusy(false); }
   }
-  if (!homes.length) return <p>请先取得第一人符合条件的小区。</p>;
+
   return <section className="pair">
-    <p>仅比较第一人入选的 {homes.length} 个小区，优先缩短两人中更长的通勤，用时相同时比较总时长。</p>
+    <p>当前比较第一人入选的 {homes.length} 个小区，优先缩短两人中更长的通勤，用时相同时比较总时长。</p>
     {!target ? <PlaceSearchField title="第二工作地" query={query} setQuery={value => {setQuery(value); search.clear();}}
       search={search.search} loading={search.loading} results={search.results} error={search.error}
       buttonLabel="搜索第二工作地" onSelect={poi => {setTarget(selectedWorkplace(poi)); setRoutes(new Map()); search.clear();}} /> :
       <div className="advice"><strong>{target.label}</strong>
-        <button disabled={busy} onClick={() => { setTarget(null); setRoutes(new Map()); }}>换第二工作地</button>
+        <button disabled={busy} onClick={() => { setTarget(null); setNearby(null); setMessage(""); setRoutes(new Map()); }}>换第二工作地</button>
       </div>}
+    {target && <div className="midpoint">
+      {origin.cityCode && target.cityCode && origin.cityCode !== target.cityCode ? <p>两处工作地跨城市，请手动添加折中小区。</p> :
+        allHomes.length >= 20 ? <p>候选已满 20 个，请先移除部分小区。</p> :
+        !additions ? <button disabled={busy || !sdk} onClick={discover}>找两地中点附近小区 · 最多 1 次搜索</button> :
+        additions.length ? <>
+          <p>中点 5 公里内 · {additions.map(h => h.label + (h.entranceConfirmed ? "" : "（入口待确认）")).join("、")}</p>
+          <button disabled={busy} onClick={() => addHomes([...allHomes,...additions])}>加入 {additions.length} 个并筛选第一人</button>
+          <small>最多新增 {additions.length * facilities} 次配套检索、{additions.length * (1 + 3*facilities)} 条路线。第二人路线按需规划。</small>
+        </> : <p>中点附近暂未发现更多候选，可手动添加。</p>}
+      <small>地理中点仅用于找小区，实际折中以双方路线为准。</small>
+    </div>}
     <div className="advice">
       <select aria-label="第二人出行方式" value={mode} onChange={e => setMode(e.target.value as TravelMode)}>
         {Object.entries(travelLabels).map(([key,label]) => <option value={key} key={key}>{label}</option>)}</select>
@@ -113,8 +153,15 @@ export function PairPlanner({ homes, first, onSummary, onMapRoutes, onRanking }:
         {[15,30,45,60].map(m => <option key={m} value={m}>{m} 分钟</option>)}</select>
       {target?.entranceConfirmed && missing.length > 0 && <button disabled={busy} onClick={plan}>规划第二人路线（{missing.length} 条）</button>}
     </div>
+    {target && !homes.length && <p>第一人暂无入选小区，可先放宽条件或补充中点候选。</p>}
     {message && <p role="status">{message}</p>}
     {ready && failure === "report" && <button onClick={() => {setMessage("");setRetry(r => r+1);}}>重试判定</button>}
+    {best && <div className="pair-metrics">
+      <button onClick={()=>showHome(best.id)}>最长单程最短 · {best.label} · {duration(best.longest)}</button>
+      <button onClick={()=>showHome(shortest.id)}>两人合计最短 · {shortest.label} · {duration(shortest.sum)}</button>
+      <button onClick={()=>showHome(fairest.id)}>用时差最小 · {fairest.label} · 相差 {duration(gap(fairest))}</button>
+      {best.sum > shortest.sum && <small>选择折中方案，两人合计多用 {duration(best.sum-shortest.sum)}，较长一程节省 {duration(shortest.longest-best.longest)}。</small>}
+    </div>}
     {summary && <p className="pair-explanation">{summary} 均衡度为较短用时占较长用时的比例，仅供参考。</p>}
     {ready && report?.key === key && report.rows.map(({index, status}) => {
       const first = data[index].first;
@@ -134,11 +181,36 @@ export function PairPlanner({ homes, first, onSummary, onMapRoutes, onRanking }:
 }
 
 export type Plan = { rules: Requirement[]; mode: TravelMode; weight: number };
+const favoritesKey = "livemap.favorites.v1";
+
+function readFavorites(): Plan[] {
+  try {
+    const plans = JSON.parse(localStorage.getItem(favoritesKey) || "[]");
+    return plans.filter((p: Plan) => Object.hasOwn(travelLabels,p.mode) &&
+      Number.isInteger(p.weight) && p.weight >= 10 && p.weight <= 90 &&
+      p.rules[0].category === "commute" && p.rules.length <= 5 &&
+      new Set(p.rules.map(r => r.category)).size === p.rules.length &&
+      p.rules.every(r => ["commute","park","market","supermarket","subway"].includes(r.category) &&
+        typeof r.id === "string" && typeof r.required === "boolean" &&
+        ["durationSec","distanceM"].includes(r.metric) && Number.isInteger(r.maxValue) &&
+        r.maxValue > 0 && r.maxValue <= (r.metric === "durationSec" ? 7200 : 5000))).slice(0,8);
+  } catch { return []; }
+}
+
 export function PlanHistory({ plan, restore, describe }: {
   plan: Plan; restore: (value: Plan) => void; describe: (r: Requirement, mode: TravelMode) => string;
 }) {
   const [history, setHistory] = useState<Plan[]>([]);
-  const [saved, setSaved] = useState<Plan[]>([]);
+  const [saved, setSaved] = useState<Plan[]>(readFavorites);
+  const [storageError, setStorageError] = useState(false);
+  function save(next: Plan[]) {
+    setSaved(next);
+    try {
+      if (next.length) localStorage.setItem(favoritesKey, JSON.stringify(next));
+      else localStorage.removeItem(favoritesKey);
+      setStorageError(false);
+    } catch { setStorageError(true); }
+  }
   const key = JSON.stringify(plan);
   const add = (list: Plan[]) => [plan, ...list.filter(p => JSON.stringify(p) !== key)].slice(0, 8);
   useEffect(() => {
@@ -147,10 +219,11 @@ export function PlanHistory({ plan, restore, describe }: {
   }, [key]);
   const active = saved.some(p => JSON.stringify(p) === key);
   return <details className="quick-input decision">
-    <summary>收藏与历史方案 · 本页有效</summary>
-    <p>仅保留筛选条件和评分权重，不保存地址。恢复时新增配套或切换通勤方式会重新规划。</p>
-    <button onClick={() => setSaved(active ? saved.filter(p => JSON.stringify(p) !== key) : add)}> {active ? "取消收藏" : "收藏当前方案"}</button>
-    <button onClick={() => {setHistory([]);setSaved([]);}}>清空记录</button>
+    <summary>收藏与历史方案</summary>
+    <p>收藏保存在本机浏览器，历史仅本页有效。最多各 8 组，不保存地址。恢复时新增配套或切换通勤方式会重新规划。</p>
+    <button onClick={() => save(active ? saved.filter(p => JSON.stringify(p) !== key) : add(saved))}> {active ? "取消收藏" : "收藏当前方案"}</button>
+    <button onClick={() => {setHistory([]);save([]);}}>清空记录</button>
+    {storageError && <p role="alert">本机存储不可用，修改仅本页有效。</p>}
     {[...saved, ...history.filter(p => !saved.some(s => JSON.stringify(s) === JSON.stringify(p)))].map(p =>
       <p key={JSON.stringify(p)}>{saved.includes(p) && <UiIcon name="star" />}{p.rules.map(r => describe(r,p.mode)).join(" · ")} · 通勤权重 {p.weight}%
         {JSON.stringify(p) === key ? "（当前）" : <button onClick={() => restore(p)}>恢复方案</button>}</p>)}

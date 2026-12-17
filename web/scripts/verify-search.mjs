@@ -8,6 +8,11 @@ const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
 page.setDefaultTimeout(30000);
 const errors = [];
 const aiRequests = [];
+const readings = [];
+await page.route("**/api/v1/ai/explain", route => {
+  readings.push(route.request().postDataJSON());
+  return route.fulfill({json:{priority:"commute",advice:"请实地检查高峰过街等待时间。"}});
+});
 page.on("pageerror", error => errors.push(error.message));
 await page.route("**/api/v1/ai/status", route => route.fulfill({ json: { enabled: true } }));
 await page.route("**/api/v1/ai/interpret", route => {
@@ -79,7 +84,7 @@ await page.addInitScript(() => {
     Riding: class {
       search(start, end, done) {
         window.routeCalls++;
-        done("complete", { routes: [{ time: 240, distance: 800, rides: [{ path: [start, end] }] }] });
+        done("complete", { routes: [{ time: start.lng === 8 ? 901 : 240, distance: 800, rides: [{ path: [start, end] }] }] });
       }
     },
     Walking: class {
@@ -250,10 +255,15 @@ try {
   await page.getByLabel("第二工作地", { exact: true }).fill("合成创意园");
   await btn("搜索第二工作地").click();
   await page.locator(".pair .place-results button").first().click();
+  await btn(/找两地中点附近小区/).click();
+  await btn(/加入 3 个并筛选第一人/).waitFor();
+  assert.equal(await page.evaluate(() => window.routeCalls), 5);
   await btn(/规划第二人路线/).click();
   await page.getByText(/双方符合/).first().waitFor();
   await page.getByText(/均衡度/).first().waitFor();
   await page.locator(".pair-route-key").waitFor();
+  await page.getByText(/两人合计最短/).waitFor();
+  await page.getByText(/用时差最小/).waitFor();
   await page.waitForFunction(() => window.circles.length === 2 &&
     window.circles[0].fillColor !== window.circles[1].fillColor);
   await page.locator(".agent-chips").getByText("双人折中", {exact:true}).click();
@@ -273,6 +283,7 @@ try {
   await summary.click();
   await page.locator(".agent-chips").getByText("改用步行").click();
   await page.locator(".agent-baseline .agent-deltas").filter({hasText:"通勤"}).waitFor();
+  assert.equal(await page.evaluate(() => window.routeCalls), 19, "returning to walking reuses the original five routes");
   const calls = await page.evaluate(() => window.routeCalls);
   await btn("撤回推演").click();
   await page.locator(".commute-data").filter({hasText:"骑行通勤"}).first().waitFor();
@@ -295,8 +306,54 @@ try {
   await expanded.locator("h3").evaluate(node => { node.textContent = "较长的小区名称用于核对展开后的操作区域"; });
   assert.ok(await expanded.evaluate(node => node.scrollWidth <= node.clientWidth &&
     node.querySelector("footer").getBoundingClientRect().top >= node.querySelector("details").getBoundingClientRect().bottom));
+  await page.setViewportSize({width:1440,height:900});
+  await page.locator(".report-trigger").click();
+  await btn("AI 解读选房取舍").click();
+  await ready("请实地检查高峰过街等待时间。");
+  await page.locator(".report-trigger").click();
+  await page.locator(".report-trigger").click();
+  await btn("AI 解读选房取舍").click();
+  await ready("请实地检查高峰过街等待时间。");
+  assert.equal(readings.length,1);
+  assert.doesNotMatch(JSON.stringify(readings),/合成|lng|lat|homeId/);
+  await page.locator(".report-trigger").click();
+  await page.getByText("租金预算",{exact:true}).click();
+  await page.getByLabel("月租上限（元）").fill("3500");
+  await page.locator(".tool-panel label input[inputmode=numeric]").nth(1).fill("3300");
+  await page.getByText(/符合路线条件且预算内 1 个/).waitFor();
+  await page.getByText("批量粘贴报价").click();
+  await page.getByLabel("小区报价").fill("合成小区2，3450");
+  await btn("按小区名更新报价").click();
+  await page.getByText(/符合路线条件且预算内 2 个/).waitFor();
+  await page.getByText(/租金预算 ·/).click();
+  await page.getByText("收藏与历史方案",{exact:true}).click();
+  await btn("收藏当前方案").click();
+  assert.doesNotMatch(await page.evaluate(()=>localStorage.getItem("livemap.favorites.v1")),/合成|工作地|lng|lat/);
+  await page.getByText("双人通勤",{exact:true}).click();
+  await page.getByLabel("第二工作地",{exact:true}).fill("合成创意园");
+  await btn("搜索第二工作地").click();
+  await page.locator(".pair .place-results button").first().click();
+  await btn(/找两地中点附近小区/).click();
+  await btn(/加入 3 个并筛选第一人/).click();
+  await ready("已分析 8 个小区");
+  await btn(/规划第二人路线/).click();
+  await page.getByText(/两人合计最短/).waitFor();
+  await page.screenshot({path:"artifacts/fixtures/pair-extended.png"});
+  await btn(/两人合计最短/).click();
+  const previousCalls = await page.evaluate(()=>[window.routeCalls,window.amenityCalls]);
+  await page.getByLabel("通勤时间上限").getByRole("button", {name:"15 分",exact:true}).click();
+  await page.locator(".gain-panel summary").click();
+  await page.locator(".gain-panel button").filter({hasText:"16 分钟"}).click();
+  await page.locator(".agent-baseline").filter({hasText:"放宽一项"}).waitFor();
+  await btn("撤回推演").click();
+  await page.locator(".gain-panel summary").waitFor();
+  assert.deepEqual(await page.evaluate(()=>[window.routeCalls,window.amenityCalls]),previousCalls);
+  await page.setViewportSize({ width:320, height:720 });
   await page.route("**/api/v1/ai/status", route => route.fulfill({json:{enabled:false}}));
-  await page.reload();
+  await page.goto(new URL("/?trial=1&economy=1",page.url()).href);
+  await btn(/同意匿名计时/).click();
+  await btn("未完成").click();
+  await page.getByText(/未完成 · 本机记录/).waitFor();
   await page.locator(".request-example").click();
   await page.getByLabel("一句话设置条件").waitFor();
   assert.equal(await page.locator(".model-ready").count(), 0);

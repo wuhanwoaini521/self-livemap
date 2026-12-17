@@ -48,3 +48,32 @@
   .agent-conclusion p { margin:3px 0; }
   .agent-trace li { font-size:10px; }
 }
+.gain-panel,.reading,.midpoint,.pair-metrics,.tool-panel[open] {
+  background:#f8faf5; padding:10px 12px; border:1px solid #dce7db; border-radius:12px;
+  font-size:13px; line-height:1.55; overflow-wrap:anywhere; min-width:0;
+}
+.gain-panel summary,.tool-panel summary { color:var(--green); cursor:pointer; font-weight:600; }
+.tool-panel label,.midpoint small,.reading small,.tool-panel small,.gain-panel small {
+  display:block; margin:6px 0; color:#54685d; font-size:12px;
+}
+.tool-panel label:has(input:not([type=checkbox])) { display:grid; grid-template-columns:minmax(0,1fr) 100px; gap:8px; align-items:center; }
+.tool-panel input:not([type=checkbox]) { min-width:0; width:100%; padding:6px; border:1px solid var(--line); border-radius:8px; }
+.gain-panel button,.reading button,.midpoint button,.tool-panel button {
+  background:var(--green-soft); color:var(--green); border:0; border-radius:8px; padding:7px 9px; margin:3px 3px 3px 0;
+}
+.rent-label { color:var(--green); }
+.rent-label[data-over=true] { color:#a24515; }
+.decision-scroll .decision-tools { flex-wrap:wrap; }
+.decision-scroll .decision-tools .decision[open] { width:100%; }
+.tool-panel textarea { width:100%; min-height:72px; border:1px solid var(--line); border-radius:8px; padding:8px; }
+.trial { display:flex; flex:none; gap:6px; background:#e5f1e8; font-size:12px; align-items:center; justify-content:center; padding:5px; }
+.trial button { color:white; background:var(--green); border:0; border-radius:8px; padding:6px; }
+.trial button:disabled { opacity:.6; }
+.pair-metrics { display:grid; gap:5px; }
+.pair-metrics button { text-align:left; padding:8px; white-space:normal; overflow-wrap:anywhere; }
+.app-shell > .trial { height:40px; }
+.trial ~ .page-content { position:relative; }
+.trial ~ .page-content .location-picker .place-results { margin-top:40px; }
+@media (max-width:899px) {
+  .trial ~ .page-content .decision-sheet { max-height:calc(100dvh - 144px - env(safe-area-inset-top,0px)); }
+}

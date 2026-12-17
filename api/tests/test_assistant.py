@@ -80,3 +80,16 @@ def test_invalid_model_output_is_not_applied(monkeypatch, invalid):
     response = client.post("/api/v1/ai/interpret", json=query)
     assert response.status_code == 502
     assert "synthetic" not in response.text
+
+
+def test_interpretation_excludes_identity_and_rejects_invented_metrics(monkeypatch):
+    body = dict(mode="walking", session=str(uuid4()), preferences=["market"], weight=60,
+                focus="score", commute="faster", coverage="less", incomplete=False, balanced=None)
+    path = "/api/v1/ai/explain"
+    assert client.post(path, json={**body, "address": "synthetic"}).status_code == 422
+    for priority, advice in [("commute", "节省了60分钟"), ("balance", "请核实两人的通勤时间")]:
+        monkeypatch.setattr(assistant, "chat", lambda *_: json.dumps(dict(priority=priority, advice=advice)))
+        assert client.post(path, json=body).status_code == 502
+    answer = dict(priority="coverage", advice="请核对下班时市场是否营业。")
+    monkeypatch.setattr(assistant, "chat", lambda *_: json.dumps(answer))
+    assert client.post(path, json=body).json() == answer

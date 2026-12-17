@@ -8,11 +8,34 @@
 
 需要 Python 3.13、`uv`、Node.js 22.12 或更高版本，以及 `pnpm`。
 
-1. 在终端一启动 API：`cd api`，执行 `uv sync`，将 `.env.example` 复制为 `.env`，再执行 `uv run uvicorn app.main:app --reload --env-file .env`。默认 `DATA_MODE=demo`，无需创建密钥。
-2. 在终端二启动页面：`cd web`，执行 `pnpm install`，再执行 `pnpm dev`。
+1. 在终端一启动 API：`cd api`，执行 `uv sync --frozen`，将 `.env.example` 复制为 `.env`，再执行 `uv run uvicorn app.main:app --reload --env-file .env`。默认 `DATA_MODE=demo` 可运行规则示例和模拟验收。真实地图需在 `.env` 填好 `AMAP_JS_API_KEY`、`AMAP_SECURITY_JS_CODE` 并允许本机地址，模型配置见下文。
+2. 在终端二启动页面：`cd web`，执行 `pnpm install --frozen-lockfile`，再执行 `pnpm dev`。
 3. 打开 Vite 输出的本地地址。Vite 会把 `/api` 请求代理到 `http://127.0.0.1:8000`。
 
 API 文档位于 `http://127.0.0.1:8000/docs`。当前页面用高德 JS API 的地点搜索、周边检索、公交、骑行和步行插件获取路线证据，后端 `/api/v1/evaluate` 只执行现有阈值规则，不保存地点或坐标。小区建议来自工作地周边 5 公里内的住宅 POI，按直线距离展示；筛选使用路线规划耗时或步行路程，可以按综合评分、通勤耗时或配套覆盖类别数排序。每类配套从小区 5 公里内的返回结果中取直线距离最近的 3 个地点，选择高德步行规划耗时最短的可用路线。单次路线或配套查询等待上限为 15 秒。时间缺失或端点未确认时，该必选项为“待核实”。
+
+## Windows 本地单文件版
+
+将 LiveMap.exe 旁的 .env.example 复制为 .env，按上节配置自己的密钥，双击启动。默认打开 `http://127.0.0.1:8010/?economy=1`，关闭终端停止服务。端口占用时可执行 `.\LiveMap.exe --port 8011`。程序内含前端和 Python 服务，真实地图和在线模型仍需联网。分享时只发送 EXE 和未填写的配置模板。
+
+从源码构建需完成上述依赖安装。在 Windows 项目根目录执行以下 PowerShell 命令。最后一步用独立空配置检查页面和 API，不调用高德。
+
+```powershell
+pnpm --dir web build
+uv pip install --python api/.venv/Scripts/python.exe --target api/.tmp/freezer pyinstaller==6.22.3
+api/.venv/Scripts/python.exe scripts/build_windows.py
+api/.venv/Scripts/python.exe scripts/check_windows.py
+```
+
+输出在 `api/.tmp/desktop/bin/`。下文旧版预览流程为可选方案，本地运行无需部署服务器。
+
+## 用量与决策工具
+
+- 地址加 `?economy=1` 可跳过自动评分补查。也可在“本页用量”设置。明确指定的配套和路线仍需查询。页面记录服务调用尝试和缓存命中，填入各项平均单价即可估算开销，实际用量以服务商账单为准。步行和骑行请求复用 30 分钟，公交 5 分钟，重复请求合并，失败允许重试。
+- 报告按每月 22 个工作日、往返耗时相同估算通勤差值。主动点击 AI 解读后，`POST /api/v1/ai/explain` 接收偏好、相对优劣、资料完整度和随机会话标识，返回 priority 和 advice，不传地点名称或坐标。相同输入的成功解读复用 30 分钟。放宽单项条件可预览新增名单，应用后可撤回。
+- 双人模式可主动搜索两地几何中点附近的住宅，先预览再加入最多 3 个新候选。第一人通过后再规划第二人路线。比较最长单程、合计用时和时间差，中点仅用于发现候选。
+- 租金预算支持手填或按每行“小区全名，月租”批量粘贴正整数报价。重名需手填。仅当前页面使用，未报价保留待询价，不推算市场租金。
+- `?trial=1&economy=1` 提供自愿计时，选入至少两个小区后可点完成，超过 600 秒算未完成。计时不上传。经同意后手动记录 UTF-8 CSV，列名为 `同意参与,匿名编号,地图完成,地图秒数,本工具完成,本工具秒数`，完成状态填是或否。根目录运行 `python scripts/trial_stats.py 文件路径`，仅双方完成者计入耗时差中位数。不要提交个人记录。
 
 ## 可选的 AI 选房助手
 
@@ -37,7 +60,9 @@ URL 为完整的 HTTPS 请求地址，本地模型也可使用回环地址 HTTP�
 - 后端：`cd api; uv run pytest`
 - 前端构建：`cd web; pnpm build`
 - 地图联动纯逻辑：`cd web; node --experimental-strip-types scripts/verify-map.mjs`
-- 浏览器验收（Playwright 1.62）：先启动 API 和 Vite，再运行 `cd web; pnpm verify:browser`。该脚本在独立浏览器中注入模拟地图、地点和 AI，判定由本地 API 执行。截图单独写入 `web/artifacts/fixtures/`，不能用于检查真实底图。运行 `pnpm verify:live` 时按本机配置使用真实地图搜索和路线额度，截图位于 `web/artifacts/`。
+- 浏览器验收（Playwright 1.62）：首次在 web 运行 `pnpm exec playwright install chromium`，先启动 API 和 Vite，再运行 `cd web; pnpm verify:browser`。该脚本在独立浏览器中注入模拟地图、地点和 AI，判定由本地 API 执行。截图单独写入 `web/artifacts/fixtures/`，不能用于检查真实底图。运行 `pnpm verify:live` 时按本机配置使用真实地图搜索和路线额度，截图位于 `web/artifacts/`。
+
+可选实测在 web 运行 `node scripts/verify-cities.mjs`，需本地 5173 端口和真实高德配置。脚本限制 `/place/` 为 6 次、`/direction/` 为 15 次，核对上海、北京、深圳首批步行路线及调整条件时的请求复用。日常回归只跑模拟验收即可。
 
 `/api/v1/compare` 仍保留两套虚构房源的演示数据，用于规则和 API 示例；实际地点流程使用 `/api/v1/evaluate` 对高德返回的证据判定。阈值调整只重算已获取证据，不重新请求路线。
 
@@ -89,12 +114,12 @@ URL 为完整的 HTTPS 请求地址，本地模型也可使用回环地址 HTTP�
 
 ## 比赛版 0.3.0
 
-- 结果页的选房报告和并排对比使用同一推荐逻辑。AI 只解析经用户确认的偏好和条件，不生成地点、路线、分数或报告数字。仅比较符合要求且有已确认高德通勤证据的小区，缺当前指标者不参与。未指定偏好且评分不完整时比较通勤，否则默认比较综合分。报告列出前三名，并说明相对首位的时间代价。
+- 结果页的选房报告和并排对比使用同一推荐逻辑。AI 解析待确认的偏好和条件，也可按需解释取舍，不生成地点、路线、分数或报告数字。仅比较符合要求且有已确认高德通勤证据的小区，缺当前指标者不参与。未指定偏好且评分不完整时比较通勤，否则默认比较综合分。报告列出前三名，并说明相对首位的时间代价。
 - 放宽收益只统计其余必选项均已通过、单项超限且有已核实高德证据的候选。展示最小可行放宽幅度（分钟向上取整或按米）和再给 10 分钟或 500 米时的额外收益。单项放宽可在确认条件前预览，采用后复用证据重新判定。双人解释沿用后端顺序，先缩短最长单程，再比较合计时间，均衡度只作参考。
 - 搜索限额保护：同一页面内最多缓存 256 条高德地点搜索结果，30 分钟内相同请求复用，进行中的相同查询合并；失败不写入共享缓存。筛选路线用 5 公里检索，评分用 1 公里分类检索，两者分开。已查路线与配套在当前方案内复用。打开报告、并排对比和调整评分权重不触发高德搜索。刷新页面会清除内存缓存。
 - 拖动顶部权重滑块，可将通勤占比从 10% 调至 90%。通勤和配套分别按原始满分归一化、乘以权重后四舍五入，未取得完整分值时不补零。仅用于重排综合分。
 - 双人通勤先保留第一人的入选小区。手动搜索第二工作地，选择方式，明确点击后才补充路线。POST /api/v1/pair 接收 minutes 和 candidates，各项 first、second 为已核实秒数或 null。返回原位置 index 和 pass、unknown、over 状态。双方达标时按较长通勤升序，总时间打破平局；页面同时展示两人通勤差距与均衡度（1 − 差距 ÷ 较长通勤）。调整第二人时间不重查路线。
-- 收藏与历史方案各保留最近八组条件和权重，不含工作地。只在当前结果工作区有效，更换工作地或刷新会清空。
+- 收藏与历史方案各保留最近八组条件和权重，不含工作地。收藏保存在本机浏览器，历史仅在当前结果工作区有效。
 - [方案 PDF](submission/LiveMap-B.pdf) · [操作录屏](submission/LiveMap-Demo.mp4) · [三城实测、合规与试用设计](submission/验收与合规.md) · [安装说明](submission/安装说明.md)
 
 ### 评委预览

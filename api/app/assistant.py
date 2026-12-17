@@ -88,7 +88,7 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def complete(query: Query, url: str, model: str, key: str) -> Proposal:
+def chat(query: StrictFields, prompt: str, url: str, model: str, key: str) -> str:
     endpoint = urlsplit(url)
     if endpoint.scheme != "https" and not (
         endpoint.scheme == "http" and endpoint.hostname in {"localhost", "127.0.0.1", "::1"}
@@ -99,14 +99,63 @@ def complete(query: Query, url: str, model: str, key: str) -> Proposal:
     if endpoint.hostname == "opencode.ai":
         headers["x-opencode-session"] = str(query.session)
     payload = {"model": model, "stream": False, "messages": [
-        {"role": "system", "content": PROMPT},
+        {"role": "system", "content": prompt},
         {"role": "user", "content": query.model_dump_json(exclude={"session"})},
     ]}
     request = Request(url, data=json.dumps(payload).encode(), headers=headers)
     with build_opener(NoRedirect()).open(request, timeout=30) as response:
         content = json.loads(response.read(256_000))["choices"][0]["message"]["content"]
     raw = content.strip().removeprefix("```json").removeprefix("```").removesuffix("```")
-    return Proposal.model_validate_json(raw.strip())
+    return raw.strip()
+
+
+def complete(query: Query, url: str, model: str, key: str) -> Proposal:
+    return Proposal.model_validate_json(chat(query, PROMPT, url, model, key))
+
+
+class Tradeoff(StrictFields):
+    session: UUID
+    mode: Mode
+    focus: Focus
+    preferences: list[Facility] = Field(max_length=4)
+    weight: int = Field(ge=10, le=90)
+    # Only relative indicators, no addresses, POI names, coordinates or raw routes.
+    commute: Literal["faster", "same", "slower", "single"]
+    coverage: Literal["more", "same", "less", "unknown"]
+    incomplete: bool
+    balanced: bool | None
+
+
+class Reading(StrictFields):
+    priority: Literal["commute", "coverage", "balance", "verify"]
+    advice: str = Field(min_length=4, max_length=120, pattern=r"^[\u4e00-\u9fff，。；、！？]+$")
+
+
+READ_PROMPT = """你是选房顾问。只返回 JSON 对象，priority 取 commute、coverage、balance、verify 之一，
+advice 只写一句简体中文的实地核查建议，只用汉字和中文标点，不用数字、地名、英文、引号。
+根据用户偏好、出行模式及首选相对备选的通勤和覆盖差异，选择最值得核查的一项并给出具体行动。
+coverage 指配套类别数，incomplete 表示配套数据不完整，balanced 为空表示单人。
+不陈述房源事实、不编造数据、不更改排名。"""
+
+
+@router.post("/explain")
+def explain(query: Tradeoff) -> Reading:
+    config = settings()
+    if not all(config):
+        raise HTTPException(503, "尚未配置 AI")
+    if not slots.acquire(blocking=False):
+        raise HTTPException(429, "请求繁忙")
+    try:
+        answer = Reading.model_validate_json(chat(query, READ_PROMPT, *config))
+        if answer.priority == "balance" and query.balanced is None:
+            raise ValueError("missing pair")
+        return answer
+    except HTTPError as error:
+        raise HTTPException(429 if error.code == 429 else 502, "模型服务暂不可用") from None
+    except (OSError, HTTPProtocolError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+        raise HTTPException(502, "未取得有效解读") from None
+    finally:
+        slots.release()
 
 
 def validate_changes(query: Query, proposal: Proposal):

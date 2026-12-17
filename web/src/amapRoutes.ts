@@ -1,3 +1,4 @@
+import { memoJob, record } from "./usage";
 import { fetchAMapJsApiConfig } from "./api";
 import {
   loadAMap,
@@ -138,7 +139,16 @@ function evidenceBase(home: LocationRef, destination: LocationRef, category: Cat
   };
 }
 
-async function commuteEvidence(sdk: AMapSdk, home: LocationRef, workplace: LocationRef): Promise<Evidence> {
+const transitJob = memoJob<Evidence>(r => !r.errorCode, 5 * 60_000, "savedRoute");
+const walkJob = memoJob<Awaited<ReturnType<typeof fetchWalk>>>(r => r !== null, 30 * 60_000, "savedRoute");
+
+async function commuteEvidence(sdk: AMapSdk, home: LocationRef, workplace: LocationRef) {
+  const key = JSON.stringify([home.cityCode || workplace.cityCode, home.lng, home.lat, workplace.lng, workplace.lat]);
+  const result = await transitJob(key, () => fetchTransit(sdk, home, workplace));
+  return { ...result, ...evidenceBase(home, workplace, "commute"), checkedAt: result.checkedAt };
+}
+
+async function fetchTransit(sdk: AMapSdk, home: LocationRef, workplace: LocationRef): Promise<Evidence> {
   const base = evidenceBase(home, workplace, "commute");
   try {
     const transfer = new sdk.Transfer({
@@ -149,6 +159,7 @@ async function commuteEvidence(sdk: AMapSdk, home: LocationRef, workplace: Locat
       autoFitView: false,
     });
     const result = await withDeadline(new Promise<AMapTransitResult>((resolve, reject) => {
+      record("route");
       transfer.search(asPoint(sdk, home), asPoint(sdk, workplace), (status, response) => {
         if (status === "complete" && typeof response !== "string" && "plans" in response) resolve(response);
         else reject(new Error("公交路线不可用"));
@@ -189,12 +200,18 @@ async function walkingEvidence(sdk: AMapSdk, home: LocationRef, target: Location
 
 export type Walk = Pick<Evidence, "durationSec" | "distanceM" | "routeSteps" | "routeGeometry">;
 
-async function walkBetween(sdk: AMapSdk, home: LocationRef, target: LocationRef, riding = false) {
+function walkBetween(sdk: AMapSdk, home: LocationRef, target: LocationRef, riding = false) {
+  const key = JSON.stringify([home.lng, home.lat, target.lng, target.lat, riding]);
+  return walkJob(key, () => fetchWalk(sdk, home, target, riding));
+}
+
+async function fetchWalk(sdk: AMapSdk, home: LocationRef, target: LocationRef, riding = false) {
   try {
     await waitForWalk();
     const Router = riding ? sdk.Riding : sdk.Walking;
     const walking = new Router({ hideMarkers: true, autoFitView: false });
     const result = await withDeadline(new Promise<AMapWalkingResult>((resolve, reject) => {
+      record("route");
       walking.search(asPoint(sdk, home), asPoint(sdk, target), (status, response) => {
         if (status === "complete" && typeof response !== "string" && "routes" in response) resolve(response);
         else reject(new Error("步行路线不可用"));
@@ -206,6 +223,7 @@ async function walkBetween(sdk: AMapSdk, home: LocationRef, target: LocationRef,
     const steps = (riding ? route.rides : route.steps) ?? [];
     const path = steps.flatMap(step => step.path ?? []);
     return {
+      checkedAt: new Date().toISOString(),
       durationSec: Math.round(duration),
       distanceM: nonnegative(route.distance),
       walkingM: riding ? null : nonnegative(route.distance),

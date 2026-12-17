@@ -1,3 +1,4 @@
+import { record } from "./usage";
 import type { AMapJsApiConfig } from "./api";
 
 export type AMapCoordinate = [number, number];
@@ -66,10 +67,10 @@ const placesCache = new Map<string, { until: number; status: string; result: AMa
 
 export function shareSearch(key: string, run: (done: AMapSearchCallback) => void, receive: AMapSearchCallback) {
   const hit = placesCache.get(key);
-  if (hit && hit.until > Date.now()) return receive(hit.status, hit.result);
+  if (hit && hit.until > Date.now()) { record("savedSearch"); return receive(hit.status, hit.result); }
   placesCache.delete(key);
   const existing = pending.get(key);
-  if (existing) { existing.push(receive); return; }
+  if (existing) { record("savedSearch"); existing.push(receive); return; }
   const listeners = [receive];
   pending.set(key, listeners);
   const timer = window.setTimeout(() => done("error", {}), 15000);
@@ -83,7 +84,7 @@ export function shareSearch(key: string, run: (done: AMapSearchCallback) => void
     }
     listeners.forEach(callback => callback(status, result));
   };
-  try { run(done); } catch { done("error", {}); }
+  try { record("search"); run(done); } catch { done("error", {}); }
 }
 export type AMapRouteCallback = (status: string, result: AMapTransitResult | AMapWalkingResult | string) => void;
 

@@ -1,3 +1,4 @@
+import { Trial, Budget, Usage, rentLabel, type Quotes } from "./Tools";
 import { UiIcon } from "./UiIcon";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Conclusion, Delta, Trace, measurements, type Baseline, type Intent } from "./Agent";
@@ -8,7 +9,7 @@ import { homeKey, Neighborhood, type LocalTrip } from "./Neighborhood";
 import { calculateAMapEvidence, nearbyServices, serviceTypes, type NeighborhoodSession } from "./amapRoutes";
 import { CompareBar, ResultList, categories, ordered, useScores, verifiedRoute, type Order } from "./Results";
 import { LocationPicker } from "./LocationPicker";
-import { Recommendation, Advice, ChangePreview, useAdvisor } from "./Advisor";
+import { gains, Recommendation, Advice, ChangePreview, useAdvisor } from "./Advisor";
 import { PairPlanner, PlanHistory } from "./Decision";
 import { MapWorkspace } from "./MapWorkspace";
 import { candidateLabel, CANDIDATE_COLORS, type MapSelection } from "./mapScene";
@@ -134,6 +135,12 @@ function parsePreferences(text: string) {
 
 export function App() {
   const [workplace, setWorkplace] = useState<LocationRef | null>(null);
+  const [quotes, setQuotes] = useState<Quotes>({});
+  const [budget, setBudget] = useState("");
+  const [onDemand, setOnDemand] = useState(() => {
+    if (new URLSearchParams(window.location.search).get("economy") === "1") return true;
+    try { return localStorage.getItem("livemap.onDemand") === "1"; } catch { return false; }
+  });
   const [homes, setHomes] = useState<LocationRef[]>([]);
   const [requirements, setRequirements] = useState<Requirement[]>(() => INITIAL_REQUIREMENTS.map(item => ({ ...item })));
   const [evidence, setEvidence] = useState<Evidence[] | null>(null);
@@ -214,12 +221,14 @@ export function App() {
 
   const updateWorkplace = (location: LocationRef | null) => {
     setBaseline(null);
-    if (!location) autoScored.current = false;
+    if (!location) { autoScored.current = false; setQuotes({}); }
     if (workplace?.id !== location?.id) {
       setRoutePreview(false);
       setSnap("half");
     }
     if (workplace && workplace.id !== location?.id) {
+      setPairExpanded(false);
+      setPairSort(false);
       setPairState({ids: [], busy: false, error: false});
       setPairMap(null);
       setPairSummary("");
@@ -256,6 +265,7 @@ export function App() {
     for (const key of sessions.keys()) if (!retained.has(key)) sessions.delete(key);
     setPicks(prev => prev.filter(id => locations.some(home => home.id === id)));
     setHomes(locations);
+    setQuotes(prev => Object.fromEntries(locations.flatMap(h => prev[h.id] ? [[h.id,prev[h.id]]] : [])));
     if (evidence && locations.length === homes.length && locations.every((home, i) => home.id === homes[i].id)) {
       setEvidence(evidence.map(item => ({ ...item, origin: locations.find(home => home.id === item.homeId)! })));
       lastEvaluatedKey.current = "";
@@ -413,10 +423,10 @@ export function App() {
     if (ids.length) {
       autoScored.current = true;
       if (pendingNames.length) setShortlist({ ids, names: pendingNames });
-      else requestScores(ids);
+      else if (!onDemand) requestScores(ids);
       setPendingNames([]);
     }
-  }, [comparison, comparisonPending, pendingNames]);
+  }, [comparison, comparisonPending, pendingNames, onDemand]);
   const scores = useScores(homes, sessions, comparison, comparison ? scoreRequests : [], weight, comparison ? shortlist : undefined);
   const unscored = active?.items.filter(item => scores.get(item.homeId)?.idle) ?? [];
   const pairActive = pairSort && pairState.ids.length > 0 && !!pairMap && !pairState.busy;
@@ -506,6 +516,19 @@ export function App() {
     pairBusy={pairState.busy} pairError={pairState.error}
     poi={{done, pending: pending + Number(retrying && !pending), failed: failures.reduce((n,f) => n + f.types.length, 0)}}
     retry={() => void retryMissing()} />;
+  const options = comparison && !comparisonPending ? gains(comparison, requirements) : [];
+  function relax(rules: Requirement[]) {
+    if (!comparison || !evidence || comparisonPending) return;
+    autoScored.current = true;
+    setBaseline({label:"放宽一项", values, comparison, evidence, travel, weight, order, requirements,
+      selection:mapSelection, group, pair:pairActive});
+    setPairSort(false);
+    setRequirements(rules);
+    setGroup(null);
+    setTrip(null);
+    setView("列表");
+  }
+
   function undo() {
     if (!baseline || calculating || evaluating) return;
     lastEvaluatedKey.current = evaluationKey(homeIds, baseline.requirements);
@@ -555,6 +578,7 @@ export function App() {
   }
   return (
     <div className={"app-shell" + (picks.length ? " has-picks" : "")}>
+      {new URLSearchParams(window.location.search).get("trial") === "1" && <Trial picks={picks.length}/>}
       <header className="site-header">
         <span className="brand">
           <img src="/favicon.svg" width="34" height="34" alt="" />住这儿
@@ -760,9 +784,13 @@ export function App() {
                   {workplace && <div hidden={!comparison || comparisonPending} className="decision-tools" aria-label="决策工具">
                     <details id="pair-planner" className="quick-input decision" open={pairExpanded} onToggle={event => setPairExpanded(event.currentTarget.open)}>
                       <summary>双人通勤</summary>
-                      <PairPlanner key={workplace?.id} homes={homes.filter(h => ranked.some(r => r.homeId === h.id))}
+                      <PairPlanner origin={workplace} allHomes={homes} rules={requirements}
+                        addHomes={next => { autoScored.current = true; void compare(next); }} key={workplace.id} homes={homes.filter(h => ranked.some(r => r.homeId === h.id))}
+                        showHome={id => { setGroup(null); focus(id, "commute"); setTrip(null); setView("列表"); if (inset) setSnap("collapsed"); }}
                         first={comparison?.evidence ?? []} onRanking={updatePairRanking} onSummary={setPairSummary} onMapRoutes={syncPairMap} />
                     </details>
+                    <Budget homes={homes} quotes={quotes} setQuotes={setQuotes} budget={budget} setBudget={setBudget}
+                      eligible={ranked.map(h => h.homeId)} select={id => {setGroup(null); showMap(id);}} />
                     <PlanHistory plan={{rules: requirements, mode: travel, weight}} describe={describe} restore={p => {
                       advisor.clear(true);
                       setWeight(p.weight);
@@ -785,6 +813,14 @@ export function App() {
             {comparison && !comparisonPending && view === "列表" && <Conclusion items={leaders} values={values}
               order={order} weight={weight} mode={travel} partner={pairMap?.routes} pair={pairActive} paired={!!pairState.ids.length}
               previous={baseline} run={simulate} undo={undo} />}
+            {view === "列表" && options.length > 0 && <details className="gain-panel" key={currentEvaluationKey}>
+              <summary>放宽一项 · 最多新增 {Math.max(...options.map(o => o.extra.length))} 个小区</summary>
+              <small>每行独立估算，只计算已核实的现有路线，可撤回。</small>
+              {options.map(o => <div key={o.rule.id + o.maxValue}>
+                <button onClick={() => relax(requirements.map(r => r === o.rule ? {...r,maxValue:o.maxValue} : r))}>{o.label} · +{o.extra.length} 个</button>
+                <p>{o.extra.map(a => a.home.label).join("、")}</p>
+              </div>)}
+            </details>}
             {baseline && error && <button disabled={calculating || evaluating} onClick={undo}>撤回推演</button>}
             <div className="result-toolbar">
             {visible && <div className="result-tools">
@@ -800,14 +836,14 @@ export function App() {
                 }}>{mode}</button>)}</div>
             </div>}
             <div className="result-actions">
-            {!comparisonPending && comparison && <Advice items={ranked} scores={scores} focus={advisor.focus}
+            {!comparisonPending && comparison && <Advice mode={travel} items={ranked} scores={scores} focus={advisor.focus}
               comparison={comparison} rules={requirements} pair={pairSummary} preferences={advisor.preferences}
               openPair={() => {
                 setSnap("full");
                 setPairExpanded(true);
                 requestAnimationFrame(() => document.getElementById("pair-planner")?.scrollIntoView({block:"center"}));
               }}
-              apply={rules => { setRequirements(rules); setGroup(null); setView("列表"); }}
+              apply={relax}
               follow={!advisor.enabled ? undefined : () => {
                 setEditor("phrase");
                 requestAnimationFrame(() => document.getElementById("query-phrase")?.focus());
@@ -841,7 +877,7 @@ export function App() {
               {[1, 2, 3].map(item => <div key={item} aria-hidden="true"><i /><i /><i /></div>)}
             </div>}
             {view === "列表" && visible && <ResultList items={visible.homes} selectedHome={mapSelection.home} scores={scores} mode={travel}
-              badge={id => baseline && !comparisonPending && <Delta before={baseline.values.get(id)} after={values.get(id)} />}
+              badge={id => <>{rentLabel(quotes[id], budget)}{baseline && !comparisonPending && <Delta before={baseline.values.get(id)} after={values.get(id)} />}</>}
               lookup={id => requestScores([id])}
               details={id => {
                 showMap(id, false);
@@ -888,10 +924,14 @@ export function App() {
             </div>}
             {error && <div className="error-banner" role="alert"><span>{error}</span><button onClick={retry}>重试</button></div>}
 
+            {workplace && <Usage onDemand={onDemand} change={value => {
+              setOnDemand(value);
+              try { localStorage.setItem("livemap.onDemand", value ? "1" : "0"); } catch { /* session only */ }
+            }} />}
             {comparison && <><details className="usage-explanation">
               <summary>结果如何计算</summary>
-              <p>综合评分由通勤（60 分）与配套（40 分）相加。配套最全按直线 800 米内有记录的超市、菜市场、地铁站、公园类别数排序。卡片展示直线距离，必选配套按规划的步行路线判断。</p>
-              <p>通勤按所选公交或步行方式规划；每个小区按选定类别搜索 5 公里内的设施，优先检查最近的 3 个，再取其中有路线结果且步行时间最短的一条。</p>
+              <p>综合评分按通勤 {weight}%、配套 {100-weight}% 加权。配套最全按直线 800 米内有记录的超市、菜市场、地铁站、公园类别数排序。卡片展示直线距离，必选配套按规划的步行路线判断。</p>
+              <p>通勤按所选步行、骑行或公交方式规划；每个小区按选定类别搜索 5 公里内的设施，优先检查最近的 3 个，再取其中有路线结果且步行时间最短的一条。</p>
               <p>时间或所需路程缺失、端点未确认时，必选项标为“待核实”。缺少路线几何时，地图不绘制直线代替路线。最近搜索词保存在本机，可在搜索框下清空。</p>
             </details>
             <footer className="page-footer"><p>路线时间是高德规划结果，受查询时刻、地点点位和路线服务返回情况影响。</p></footer></>}
@@ -899,7 +939,7 @@ export function App() {
           </div>
         </div>
       </main>
-      {comparison && !comparisonPending && <CompareBar picks={picks} scores={scores} toggle={togglePick}>
+      {comparison && !comparisonPending && <CompareBar quotes={quotes} picks={picks} scores={scores} toggle={togglePick}>
         <Recommendation items={comparison.homes.filter(h => picks.includes(h.homeId))} scores={scores} focus={advisor.focus}
           preferences={advisor.preferences} commute={requirements[0]} />
       </CompareBar>}

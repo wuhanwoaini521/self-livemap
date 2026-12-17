@@ -141,7 +141,7 @@ export function selectedWorkplace(poi: AMapPoi): LocationRef | null {
   return { ...location, entranceSource: "user", entranceConfirmed: true };
 }
 
-function locationFromPoi(poi: AMapPoi, cityCode: string | undefined): LocationRef | null {
+export function locationFromPoi(poi: AMapPoi, cityCode: string | undefined): LocationRef | null {
   const entrance = toCoordinate(poi.entr_location);
   const coordinate = entrance ?? toCoordinate(poi.location);
   if (!coordinate || !poi.name) return null;
@@ -154,6 +154,22 @@ function locationFromPoi(poi: AMapPoi, cityCode: string | undefined): LocationRe
     entranceSource: "amap",
     entranceConfirmed: entrance !== null,
   };
+}
+
+export function residentialSearch(sdk: AMapSdk, regionCode: string | undefined, lng: number, lat: number,
+  receive: Parameters<typeof shareSearch>[2]) {
+  const searcher = new sdk.PlaceSearch({
+    city: regionCode || "全国", citylimit: Boolean(regionCode), type: "商务住宅", pageSize: 20, extensions: "all",
+  });
+  const center = new sdk.LngLat(lng, lat);
+  shareSearch(JSON.stringify(["homes", regionCode, lng, lat, NEIGHBORHOOD_SEARCH_RADIUS_M]),
+    done => searcher.searchNearBy("小区", center, NEIGHBORHOOD_SEARCH_RADIUS_M, done), receive);
+}
+
+export function residentialPois(nearby: AMapPoi[]) {
+  return nearby.filter(poi => Boolean(poi.name && toCoordinate(poi.location)))
+    .filter(poi => /小区/.test(poi.name ?? "") || /住宅区|住宅小区/.test(poi.type ?? ""))
+    .sort((a,b) => Number(a.distance ?? Infinity) - Number(b.distance ?? Infinity));
 }
 
 export function LocationPicker({
@@ -211,16 +227,7 @@ export function LocationPicker({
       setRecommendationsLoading(false);
       setRecommendationsError("附近小区检索超时，请手动添加或重新选择工作地。");
     }, 15000);
-    const searcher = new sdk.PlaceSearch({
-      city: regionCode || "全国",
-      citylimit: Boolean(regionCode),
-      type: "商务住宅",
-      pageSize: 20,
-      extensions: "all",
-    });
-    const center = new sdk.LngLat(workplace.lng, workplace.lat);
-    shareSearch(JSON.stringify(["homes", regionCode, workplace.lng, workplace.lat, NEIGHBORHOOD_SEARCH_RADIUS_M]),
-      done => searcher.searchNearBy("小区", center, NEIGHBORHOOD_SEARCH_RADIUS_M, done), (status, result) => {
+    residentialSearch(sdk, regionCode, workplace.lng, workplace.lat, (status, result) => {
       if (!active) return;
       window.clearTimeout(timer);
       if (status !== "complete") {
@@ -230,11 +237,7 @@ export function LocationPicker({
       }
       const nearby = result.poiList?.pois ?? result.pois ?? [];
       if (workplace.id === "current-position" || workplace.id === "map-point") setCity(nearby.map(cityName).find(Boolean) ?? "");
-      const candidates = nearby
-        .filter(poi => Boolean(poi.name && toCoordinate(poi.location)))
-        .filter(poi => poi.id !== workplace.id && (/小区/.test(poi.name ?? "") || /住宅区|住宅小区/.test(poi.type ?? "")))
-        .sort((left, right) => Number(left.distance ?? Number.POSITIVE_INFINITY) - Number(right.distance ?? Number.POSITIVE_INFINITY))
-        .slice(0, MAX_RECOMMENDATIONS);
+      const candidates = residentialPois(nearby).filter(poi => poi.id !== workplace.id).slice(0, MAX_RECOMMENDATIONS);
       setRecommendedNeighborhoods(candidates);
       setRecommendationsLoading(false);
     });
@@ -547,8 +550,8 @@ export function PlaceSearchField({ title, query, setQuery, search, loading, erro
   }}>
       <form className="search-line" onSubmit={event => { event.preventDefault(); setClosed(false); search(query); }}>
         <UiIcon name="search" />
-        <input aria-label={title} type="search" id={onLocate ? "workplace-search" : "home-search"}
-          value={query} placeholder={onLocate ? "输入公司、园区或地铁站" : "输入小区名称"}
+        <input aria-label={title} type="search" id={onLocate ? "workplace-search" : title === "第二工作地" ? "partner-search" : "home-search"}
+          value={query} placeholder={onLocate ? "输入公司、园区或地铁站" : title === "第二工作地" ? "输入第二人的工作地" : "输入小区名称"}
           autoComplete="off" onFocus={() => setClosed(false)}
           onCompositionStart={() => { composing.current = true; }}
           onCompositionEnd={event => { composing.current = false; setClosed(false); setQuery(event.currentTarget.value); }}
