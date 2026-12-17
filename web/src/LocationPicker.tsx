@@ -147,7 +147,13 @@ export function usePlaceSearch(sdk: AMapSdk | null, regionCode: string | undefin
   return { ...state, search, suggest, clear };
 }
 
-export function locationFromPoi(poi: AMapPoi, cityCode: string | undefined): LocationRef | null {
+export function selectedWorkplace(poi: AMapPoi): LocationRef | null {
+  const location = locationFromPoi(poi, undefined);
+  if (!location || location.entranceConfirmed) return location;
+  return { ...location, entranceSource: "user", entranceConfirmed: true };
+}
+
+function locationFromPoi(poi: AMapPoi, cityCode: string | undefined): LocationRef | null {
   const entrance = toCoordinate(poi.entr_location);
   const coordinate = entrance ?? toCoordinate(poi.location);
   if (!coordinate || !poi.name) return null;
@@ -275,6 +281,7 @@ export function LocationPicker({
   }, [sdk]);
 
   const changeQuery = (value: string, suggest = false) => {
+    setPendingScenario(false);
     setPicking(false);
     locateVersion.current++;
     setPositionError("");
@@ -305,8 +312,8 @@ export function LocationPicker({
     }, fail, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
   }
 
-  const setWorkplaceFromPoi = (poi: AMapPoi) => {
-    const location = locationFromPoi(poi, undefined);
+  const setWorkplaceFromPoi = (poi: AMapPoi, source: "selection" | "preset") => {
+    const location = source === "selection" ? selectedWorkplace(poi) : locationFromPoi(poi, undefined);
     if (!location) return;
     const keyword = workQuery.trim();
     const next = [keyword, ...recent.filter(item => item !== keyword)].slice(0, 3);
@@ -342,8 +349,7 @@ export function LocationPicker({
 
   useEffect(() => {
     if (!pendingScenario || !workSearch.results.length) return;
-    setPendingScenario(false);
-    setWorkplaceFromPoi(workSearch.results[0]);
+    setWorkplaceFromPoi(workSearch.results[0], "preset");
   }, [pendingScenario, workSearch.results]);
 
   useEffect(() => {
@@ -369,7 +375,7 @@ export function LocationPicker({
 
   return (<>
     <aside className="filter-sidebar" aria-label="地点选择与生活半径筛选">
-    <section className="location-picker" aria-label="工作地与筛选条件"
+    <section className="location-picker" data-has-workplace={!!workplace} aria-label="工作地与筛选条件"
       data-search-status={sdk ? "ready" : unconfigured ? "not-configured" : connectionError ? "error" : "loading"}>
       <div className="scenario-row" aria-label="快捷场景">
         <span>快速开始</span>
@@ -386,7 +392,8 @@ export function LocationPicker({
         {!workplace.entranceConfirmed && !comparing && <button onClick={() => onWorkplaceChange({ ...workplace, entranceSource: "user", entranceConfirmed: true })}>确认点位</button>}
       </div> : <>
         <PlaceSearchField title="工作地" query={workQuery} setQuery={(value, composing) => changeQuery(value, !composing)} search={workSearch.search}
-          loading={workSearch.loading} error={connectionError || positionError || workSearch.error} results={workSearch.results} onSelect={setWorkplaceFromPoi}
+          loading={workSearch.loading} error={connectionError || positionError || workSearch.error} results={workSearch.results}
+          onSelect={poi => setWorkplaceFromPoi(poi, "selection")}
           buttonLabel="搜索工作地" onLocate={locate} locating={locating} />
         {!sdk && !connectionError && <small role="status">正在连接高德地图…</small>}
         <div className="fallback-links">
@@ -484,7 +491,7 @@ export function PlaceSearchField({ title, query, setQuery, search, loading, erro
   const [closed, setClosed] = useState(false);
   useEffect(() => { if (results.length) setClosed(false); }, [results]);
   return (<div className="place-search-field" onKeyDown={event => {
-    if (event.key === "Enter" && !composing.current && results.length && !loading && event.target instanceof HTMLInputElement) {
+    if (event.key === "Enter" && !closed && !composing.current && results.length && !loading && event.target instanceof HTMLInputElement) {
       event.preventDefault();
       onSelect(results[0]);
       return;

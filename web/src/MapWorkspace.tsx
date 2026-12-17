@@ -7,6 +7,9 @@ import { buildMapScene, localScene, type MapSelection } from "./mapScene";
 import { candidateLabel } from "./mapScene";
 import type { ComparisonResponse, Evidence, LocationRef, Requirement } from "./types";
 
+const walkingMetersPerMinute = 75;
+const walkingMinutes = [5, 10, 15];
+
 interface Props {
   trip: LocalTrip | null;
   comparison: ComparisonResponse | null;
@@ -67,6 +70,7 @@ export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, re
             <label><input type="checkbox" checked={selection.routesVisible} onChange={event => onChange({ routesVisible: event.target.checked })} />显示路线</label>
             <label><input type="checkbox" checked={selection.rangeVisible} onChange={event => onChange({ rangeVisible: event.target.checked })} />显示工作地范围圈</label>
             {selection.rangeVisible && <label className="map-control-select"><span>范围</span><select value={selection.radiusM} onChange={event => onChange({ radiusM: Number(event.target.value) })}>
+              {walkingMinutes.map(minutes => <option key={minutes} value={minutes * walkingMetersPerMinute}>步行约 {minutes} 分钟 · {minutes * walkingMetersPerMinute} 米</option>)}
               <option value={500}>500 米</option><option value={1000}>1 公里</option><option value={2000}>2 公里</option>
             </select></label>}
           </div>
@@ -78,7 +82,16 @@ export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, re
           requestAnimationFrame(() => document.querySelector(".home-strip [aria-pressed=true]")?.scrollIntoView({ block: "nearest", inline: "center" }));
         }} scene={scene} onStatusChange={setMapStatus} />
         <div className="map-context">
-          {selection.rangeVisible && workplace && <span className="map-range-label">工作地 · {selection.radiusM >= 1000 ? `${selection.radiusM / 1000} km` : `${selection.radiusM} m`} 直线范围</span>}
+          {workplace && !trip && mapStatus === "ready" && <div className="map-range-label" role="group" aria-label="工作地步行估算圈">
+            <span title="按每分钟步行 75 米估算直线半径">步行估算</span>
+            {walkingMinutes.map(minutes => {
+              const radiusM = minutes * walkingMetersPerMinute;
+              const active = selection.rangeVisible && selection.radiusM === radiusM;
+              return <button key={minutes} aria-pressed={active}
+                onClick={() => onChange({ rangeVisible: !active, radiusM })}>{minutes} 分</button>;
+            })}
+            {selection.rangeVisible && <small>工作地直线半径 {selection.radiusM} 米 · 未计绕行</small>}
+          </div>}
           <span className="map-context-status" data-testid="map-provider-status" data-status={mapStatus}>{mapStatusLabel}</span>
         </div>
       </div>

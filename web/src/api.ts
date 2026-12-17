@@ -11,7 +11,7 @@ export interface AMapJsApiConfig {
 }
 
 export async function fetchAMapJsApiConfig(signal?: AbortSignal): Promise<AMapJsApiConfig> {
-  const response = await fetch("/api/v1/map-config", { signal });
+  const response = await fetch("/api/v1/map-config", { signal: signal ?? AbortSignal.timeout(10000), cache: "no-store" });
   if (!response.ok) {
     throw new Error(`读取地图配置失败（${response.status}）`);
   }

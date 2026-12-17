@@ -55,13 +55,13 @@ try {
     assert.equal(await page.locator(".location-picker select, .location-picker :disabled, .recommendation-run-button, a[href='#map-title']").count(), 0);
     await page.screenshot({ path: join(artifactsDir, "first-visit.png") });
     await searchAndSelect("工作地", "搜索工作地", "大连海事大学", "大连海事大学");
-    await page.getByRole("button", { name: "修改", exact: true }).click();
-    assert.equal(await page.getByRole("button", { name: "步行", exact: true }).getAttribute("aria-pressed"), "true");
+    await page.getByRole("button", { name: "修改筛选", exact: true }).click();
+    assert.equal(await page.getByLabel("通勤方式").getByRole("button", { name: "步行", exact: true }).first().getAttribute("aria-pressed"), "true");
     assert.equal(await page.locator(".rule-row").count(), 1);
     await page.locator(".result-card").first().waitFor({ timeout: 90000 });
     await page.waitForFunction(() => !document.querySelector(".loading-results"), null, { timeout: 90000 });
     assert.ok(await page.locator(".result-card").count() >= 2, "workplace selection should automatically compare the first nearby candidates");
-    await page.getByRole("button", { name: "收起", exact: true }).click();
+    await page.getByRole("button", { name: "收起筛选", exact: true }).click();
     await page.screenshot({ path: join(artifactsDir, "selected.png") });
     await page.waitForFunction(() => !document.querySelector(".result-list")?.innerText.includes("查询中"), null, {timeout: 65000});
     await page.screenshot({path: join(artifactsDir, "ranked.png")});
@@ -88,10 +88,10 @@ try {
     await place.click();
     await page.waitForFunction(() => document.querySelector(".life-trip p")?.textContent.includes("路程"));
     assert.ok((await page.locator("#map-heading").innerText()).includes(name));
-    await page.getByRole("button", { name: "返回筛选路线", exact: true }).click();
+    await page.getByRole("button", { name: "返回小区通勤与筛选路线", exact: true }).click();
     await nearby.click();
 
-    await page.getByRole("button", { name: "修改", exact: true }).click();
+    await page.getByRole("button", { name: "修改筛选", exact: true }).click();
     const evaluateBeforeFilterChange = apiRequests.evaluate;
     const selectedBefore = await page.locator(".selected-home-list li").count();
     const filterEvaluation = page.waitForResponse(response => response.url().endsWith("/api/v1/evaluate") && response.request().method() === "POST");

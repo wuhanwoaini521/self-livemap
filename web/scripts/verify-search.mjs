@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
 
-mkdirSync("artifacts", { recursive: true });
+mkdirSync("artifacts/fixtures", { recursive: true });
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
 page.setDefaultTimeout(30000);
@@ -78,7 +78,7 @@ try {
   for (const width of [320, 390, 756, 1280]) {
     await page.setViewportSize({ width, height: 820 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-    await page.screenshot({ path: `artifacts/first-${width}.png` });
+    await page.screenshot({ path: `artifacts/fixtures/first-${width}.png` });
   }
 
   await btn("单人通勤").click();
@@ -116,7 +116,7 @@ try {
   assert.equal(await page.locator(".result-card").count(), 4);
   assert.match(await page.locator("#map-heading").innerText(), new RegExp(name));
   assert.equal(await page.locator(".result-card[data-map-selected=true]").count(), 1);
-  await page.screenshot({ path: "artifacts/workbench.png" });
+  await page.screenshot({ path: "artifacts/fixtures/workbench-mock.png" });
 
   await btn(/一句话设置条件/).first().click();
   await page.getByLabel("一句话设置条件").fill("如果愿意多走十分钟，优先看生活配套");

@@ -167,7 +167,7 @@ export function App() {
     advisor.clear();
   }, [editor, requirements, walking]);
   const [mapSelection, setMapSelection] = useState<MapSelection>({
-    category: "commute", home: "all", routesVisible: true, rangeVisible: true, radiusM: 1000, selectedRouteId: null,
+    category: "commute", home: "all", routesVisible: true, rangeVisible: true, radiusM: 750, selectedRouteId: null,
   });
   const lastEvaluatedKey = useRef("");
   const homeIds = homes.map(home => home.id);
@@ -406,7 +406,8 @@ export function App() {
   const selected = visible?.evidence.filter(item => item.homeId === current?.homeId) ?? [];
   const route = selected.find(item => item.category === mapSelection.category);
   const focus = (home: string, category = mapSelection.category) =>
-    setMapSelection(prev => ({ ...prev, home, category, selectedRouteId: null }));
+    setMapSelection(prev => prev.home === home && prev.category === category && !prev.selectedRouteId
+      ? prev : { ...prev, home, category, selectedRouteId: null });
   const removeRule = (category: Category) => {
     if (category === "commute") updateRequirement("commute", { required: false });
     else {
@@ -423,12 +424,12 @@ export function App() {
     {requirements.length === 1 && <small>生活配套未设置</small>}
   </div>;
   const showMap = (home: string, scroll = true) => {
-    const issue = comparison?.verdicts.find(v => v.homeId === home && (v.status === "fail" || v.status === "unknown"));
-    const category = requirements.find(r => r.id === issue?.requirementId)?.category ?? "commute";
     setTrip(null);
-    focus(home, category);
+    focus(home);
     setView("列表");
-    if (scroll) requestAnimationFrame(() => document.querySelector(".map-workspace")?.scrollIntoView({ block: "center", behavior:"smooth" }));
+    if (scroll && window.matchMedia("(max-width: 999px)").matches) {
+      requestAnimationFrame(() => document.querySelector(".map-workspace")?.scrollIntoView({ block: "center", behavior:"smooth" }));
+    }
   };
   const changed = !walking || requirements.length > 1 || !requirements[0].required ||
     requirements[0].metric !== "durationSec" || requirements[0].maxValue !== INITIAL_REQUIREMENTS[0].maxValue;
@@ -488,7 +489,7 @@ export function App() {
                 <div className="workbench-actions">
                   <div>
                     <button aria-expanded={editor === "filters"} onClick={() => setEditor(editor === "filters" ? null : "filters")}>{editor === "filters" ? "收起筛选" : "修改筛选"}</button>
-                    <button aria-expanded={editor === "phrase"} onClick={() => setEditor(editor === "phrase" ? null : "phrase")}><span aria-hidden="true">✦ </span>一句话设置条件</button>
+                    <button aria-expanded={editor === "phrase"} onClick={() => setEditor(editor === "phrase" ? null : "phrase")}><span aria-hidden="true">＋ </span>一句话设置条件</button>
                   </div>
                   {comparison && !comparisonPending && <div className="decision-tools" aria-label="决策工具">
                     <details className="quick-input decision" open={pairExpanded} onToggle={event => setPairExpanded(event.currentTarget.open)}>
@@ -563,6 +564,7 @@ export function App() {
               <strong>{workplace ? "正在准备工作地周边的小区" : "选择工作地，开始比较日常路线"}</strong>
               <p>{workplace ? "系统会检索附近候选，并自动规划首批路线。" : "输入公司、园区或地铁站，或点上方场景快速开始。"}</p>
             </section>}
+            <div className="result-toolbar">
             {visible && <div className="result-tools">
               <label>排序 <select aria-label="小区排序" value={order} onChange={e => setOrder(e.target.value as Order)}>
                 {["综合评分", "通勤最短", "配套最全"].map(label => <option key={label}>{label}</option>)}
@@ -573,15 +575,18 @@ export function App() {
                   setView(mode);
                 }}>{mode}</button>)}</div>
             </div>}
+            <div className="result-actions">
             {advisor.enabled && !comparisonPending && comparison && <Advice items={ranked} scores={scores} focus={advisor.focus}
               follow={() => {
                 setEditor("phrase");
                 requestAnimationFrame(() => document.getElementById("query-phrase")?.focus());
               }} />}
             {view === "列表" && !comparisonPending && unscored.length > 0 && <div className="quick-input advice">
-              <button onClick={() => requestScores(unscored.map(item => item.homeId))}>查本组配套与评分</button>
-              <small>{unscored.length} 个小区，最多 {unscored.length * 4} 次周边搜索。也可单独查询，未查项不计分。</small>
+              <button title={`${unscored.length} 个待查，最多 ${unscored.length * 4} 次搜索`}
+                onClick={() => requestScores(unscored.map(item => item.homeId))}>查本组配套与评分</button>
             </div>}
+            </div>
+            </div>
             {comparison && <div className="result-groups" role="group" aria-label="筛选结果">
               <strong aria-live="polite">{comparisonPending ? "正在更新…" : `已分析 ${comparison.homes.length} 个小区`}</strong>
               {groups.map(item => <button key={item.key} disabled={!item.items.length || comparisonPending} aria-pressed={active?.key === item.key} onClick={() => {
@@ -591,12 +596,11 @@ export function App() {
               }}>{item.title} {item.items.length}</button>)}
             </div>}
             {comparison && !comparisonPending && awaitingReview && active?.key === "needs_review" && <aside className="relaxation" role="status">
-              {workplace && !workplace.entranceConfirmed && requirements[0].required ? <>
-                <strong>请确认通勤终点是否为「{workplace.label}」</strong>
-                <p>这 {active.items.length} 个小区都以这里为终点。确认后会按已有路线重新筛选。</p>
+              {workplace && !workplace.entranceConfirmed && requirements[0].required ? <div className="confirm-destination">
+                <strong title={workplace.label}>{workplace.label}</strong>
                 <button onClick={() => updateWorkplace({ ...workplace, entranceSource: "user", entranceConfirmed: true })}>确认通勤终点</button>
                 <button onClick={() => updateWorkplace(null)}>更换地点</button>
-              </> : <>
+              </div> : <>
                 <strong>{active.items.length} 个小区尚不能判断是否符合条件</strong>
                 <p>请在“地图与路线”中核对点位或重试缺失的路线。</p>
               </>}

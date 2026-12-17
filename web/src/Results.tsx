@@ -3,6 +3,7 @@ import { nearbyServices, NeighborhoodSession, serviceTypes } from "./amapRoutes"
 import { homeKey } from "./Neighborhood";
 import { places, type ComparisonResponse, type HomeResult, type LocationRef, type Requirement } from "./types";
 import "./results.css";
+import { candidateLabel } from "./mapScene";
 
 const categories = serviceTypes.filter(type => Object.values(places).includes(type.name));
 export type Order = "综合评分" | "通勤最短" | "配套最全";
@@ -81,7 +82,7 @@ export function ResultList({ items, scores, walking, picks, toggle, showMap, com
   toggle: (id: string) => void; showMap: (id: string, scroll?: boolean) => void;
   comparison: ComparisonResponse; rules: Requirement[];
 }) {
-  return <div className="result-list">{items.map(home => {
+  return <div className="result-list">{items.map((home, index) => {
     const s = scores.get(home.homeId)!;
     const chosen = picks.includes(home.homeId);
     const issues = comparison.verdicts.filter(v => v.homeId === home.homeId && (v.status === "fail" || v.status === "unknown"));
@@ -89,7 +90,8 @@ export function ResultList({ items, scores, walking, picks, toggle, showMap, com
       onMouseEnter={() => showMap(home.homeId, false)} onFocus={() => showMap(home.homeId, false)}
       onClick={() => showMap(home.homeId, false)} tabIndex={0}>
       <div className="result-heading">
-        <h3>{home.label}</h3>
+        <span className="result-letter" aria-hidden="true">{candidateLabel(index)}</span>
+        <h3 title={home.label}>{home.label}</h3>
         {s.idle ? <button onClick={() => lookup(home.homeId)}>查配套与评分</button> : <details className="score-details">
           <summary><b>{s.total ?? (s.pending ? "计算中" : "待核实")}</b>{s.total != null && " 分"} <span>为什么是这个分</span></summary>
           <div>
@@ -117,7 +119,7 @@ export function ResultList({ items, scores, walking, picks, toggle, showMap, com
       <div className="amenity-grid">{s.amenities.filter(item => !s.idle || item.text !== "未查询").map(item =>
         <div key={item.label} title={item.name}><span>{item.label}</span><b>{item.text}</b></div>)}</div>
       <footer><small>高德 · 直线 1 公里内</small>
-        <button onClick={() => showMap(home.homeId)}>地图与路线</button>
+        <button onClick={event => { event.stopPropagation(); showMap(home.homeId); }}>地图与路线</button>
         <button aria-pressed={chosen} disabled={!chosen && picks.length >= 3}
           onClick={() => toggle(home.homeId)}>{chosen ? "已加入 ✓" : picks.length >= 3 ? "已满 3 个" : "加入对比"}</button>
       </footer>

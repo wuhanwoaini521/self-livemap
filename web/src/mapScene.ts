@@ -92,16 +92,17 @@ export function buildMapScene(
       evidence: item,
     };
   });
-  const rangeCenter = workplace ?? [...markers.values()].find(item => item.kind === "home")?.location;
+  const centers = workplace ? [workplace] : [...markers.values()]
+    .filter(marker => marker.kind === "home").map(marker => marker.location);
   return {
     markers: [...markers.values()],
     routes: selection.routesVisible ? routes : [],
-    routeOptions: routes,
-    ranges: selection.rangeVisible && rangeCenter ? [{
-      center: rangeCenter, radiusM: selection.radiusM, kind: "distance-circle" as const,
-    }] : [],
+    routeOptions: routes.filter(route => route.selected),
+    ranges: selection.rangeVisible ? centers.map(center => ({
+      center, radiusM: selection.radiusM, kind: "distance-circle" as const,
+    })) : [],
     requirement: requirements.find(item => item.category === selection.category)!,
-    selectedRoute: routes.find(item => item.selected) ?? null,
+    selectedRoute: routes.find(item => item.selected && (!selection.selectedRouteId || item.id === selection.selectedRouteId)) ?? null,
   };
 }
 

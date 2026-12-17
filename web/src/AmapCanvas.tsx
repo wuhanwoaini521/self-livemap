@@ -118,7 +118,7 @@ function createOverlays(sdk: AMapSdk, scene: MapScene, pick: Props["onPick"]) {
     if (!coordinate) continue;
     const candidateIndex = scene.markers.find(marker => marker.kind === "home" && marker.location.id === range.center.id)?.candidateIndex ?? 0;
     const color = CANDIDATE_COLORS[candidateIndex % CANDIDATE_COLORS.length];
-    overlays.push(new sdk.Circle({
+    const circle = new sdk.Circle({
       center: coordinate,
       radius: range.radiusM,
       strokeColor: color,
@@ -127,7 +127,11 @@ function createOverlays(sdk: AMapSdk, scene: MapScene, pick: Props["onPick"]) {
       fillColor: color,
       fillOpacity: 0.08,
       zIndex: 20,
-    }));
+    });
+    overlays.push(circle);
+    if (scene.markers.some(marker => marker.kind === "destination" && marker.location.id === range.center.id)) {
+      fitOverlays.push(circle);
+    }
   }
 
   return { overlays, fitOverlays, hasMarkers: confirmedMarkers.length > 0 };
@@ -143,14 +147,14 @@ function MapNotice({ status, hasMarkers, hasRoutes, hasRouteEvidence }: { status
       case "not-configured":
         return {
           title: "高德地图尚未配置",
-          detail: "在 api/.env 设置 AMAP_JS_API_KEY 与 AMAP_SECURITY_JS_CODE，重启 API，并在高德控制台限制允许的域名。",
+          detail: "请检查 api/.env 中的 AMAP_JS_API_KEY 和 AMAP_SECURITY_JS_CODE，并使用 --env-file .env 重启 API。",
         };
       case "loading":
         return { title: "正在加载地图底图", detail: "首次加载需要从高德地图服务读取在线资源。" };
       case "error":
         return {
           title: "暂时无法加载地图底图",
-          detail: "请检查 Key、安全密钥、域名白名单和网络连接。演示路线不会代替真实地图数据。",
+          detail: "请检查 /api/v1/map-config、/_AMapService 代理、高德域名白名单和网络，修复后刷新页面。",
         };
       case "ready":
         return hasMarkers
@@ -172,6 +176,7 @@ export function AmapCanvas({ scene, onStatusChange, onPick }: Props) {
   const pick = useRef(onPick);
   useEffect(() => { pick.current = onPick; }, [onPick]);
   const hostRef = useRef<HTMLDivElement>(null);
+  const fittedScene = useRef("");
   const [mapState, setMapState] = useState<AMapInstanceState | null>(null);
   const [status, setStatus] = useState<AMapStatus>("checking");
   const hasRoutes = scene.routes.some(route => route.evidence.source === "amap" && (route.path?.length ?? 0) >= 2);
@@ -179,8 +184,12 @@ export function AmapCanvas({ scene, onStatusChange, onPick }: Props) {
   useEffect(() => {
     let active = true;
     let map: AMapMapInstance | null = null;
+    let timer: number | undefined;
+    let observer: ResizeObserver | undefined;
     const updateStatus = (next: AMapStatus) => {
       if (!active) return;
+      window.clearTimeout(timer);
+      if (next === "loading") timer = window.setTimeout(() => updateStatus("error"), 20000);
       setStatus(next);
       onStatusChange(next);
     };
@@ -197,8 +206,21 @@ export function AmapCanvas({ scene, onStatusChange, onPick }: Props) {
         updateStatus("loading");
         const sdk = await loadAMap(config);
         if (!active || !hostRef.current) return;
+        const host = hostRef.current;
+        if (!host.clientWidth || !host.clientHeight) {
+          await new Promise<void>(resolve => {
+            observer = new ResizeObserver(() => {
+              if (host.clientWidth && host.clientHeight) {
+                observer?.disconnect();
+                resolve();
+              }
+            });
+            observer.observe(host);
+          });
+          if (!active) return;
+        }
 
-        map = new sdk.Map(hostRef.current, {
+        map = new sdk.Map(host, {
           viewMode: "2D",
           zoom: 5,
           mapStyle: "amap://styles/whitesmoke",
@@ -209,6 +231,7 @@ export function AmapCanvas({ scene, onStatusChange, onPick }: Props) {
         map.addControl(new sdk.Scale());
         map.addControl(new sdk.ToolBar());
         const instance = { sdk, map };
+        fittedScene.current = "";
         setMapState(instance);
         map.on("complete", () => updateStatus("ready"));
       } catch {
@@ -219,6 +242,8 @@ export function AmapCanvas({ scene, onStatusChange, onPick }: Props) {
     void initialize();
     return () => {
       active = false;
+      window.clearTimeout(timer);
+      observer?.disconnect();
       map?.destroy();
     };
   }, [onStatusChange]);
@@ -228,9 +253,16 @@ export function AmapCanvas({ scene, onStatusChange, onPick }: Props) {
     const { overlays, fitOverlays } = createOverlays(mapState.sdk, scene, id => pick.current(id));
     mapState.map.clearMap();
     if (overlays.length > 0) mapState.map.add(overlays);
-    if (fitOverlays.length > 0) {
+    // Keep the user's zoom and pan while switching between the same candidates.
+    const fitKey = JSON.stringify([
+      scene.markers.map(marker => mapCoordinate(marker.location)),
+      scene.routes.map(route => [route.id, route.path?.length]),
+      scene.ranges.map(range => range.radiusM),
+    ]);
+    if (fitOverlays.length > 0 && fittedScene.current !== fitKey) {
       mapState.map.setFitView(fitOverlays, false, [72, 52, 45, 52], 16);
     }
+    fittedScene.current = fitKey;
   }, [mapState, scene]);
 
   const hasMarkers = scene.markers.some(marker => mapCoordinate(marker.location));

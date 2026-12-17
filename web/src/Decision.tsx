@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { fetchAMapJsApiConfig } from "./api";
 import { loadAMap, type AMapSdk } from "./amap";
 import { calculateAMapEvidence } from "./amapRoutes";
-import { locationFromPoi, PlaceSearchField, usePlaceSearch } from "./LocationPicker";
+import { selectedWorkplace, PlaceSearchField, usePlaceSearch } from "./LocationPicker";
 import { duration } from "./Results";
 import { homeKey } from "./Neighborhood";
 import type { Evidence, LocationRef, Requirement } from "./types";
@@ -72,10 +72,9 @@ export function PairPlanner({ homes, first, onMapRoutes }: {
     <p>仅比较第一人入选的 {homes.length} 个小区，优先缩短两人中更长的通勤，用时相同时比较总时长。</p>
     {!target ? <PlaceSearchField title="第二工作地" query={query} setQuery={value => {setQuery(value); search.clear();}}
       search={search.search} loading={search.loading} results={search.results} error={search.error}
-      buttonLabel="搜索第二工作地" onSelect={poi => {setTarget(locationFromPoi(poi, undefined)); setRoutes(new Map()); search.clear();}} /> :
+      buttonLabel="搜索第二工作地" onSelect={poi => {setTarget(selectedWorkplace(poi)); setRoutes(new Map()); search.clear();}} /> :
       <div className="advice"><strong>{target.label}</strong>
         <button disabled={busy} onClick={() => { setTarget(null); setRoutes(new Map()); }}>换第二工作地</button>
-        {!target.entranceConfirmed && <button onClick={() => setTarget({...target, entranceConfirmed:true})}>确认第二人终点</button>}
       </div>}
     <div className="advice">
       <select aria-label="第二人出行方式" value={walking ? "步行" : "公交"} onChange={e => setWalking(e.target.value === "步行")}>
