@@ -48,6 +48,7 @@ export interface AMapTransitResult {
 }
 
 export interface AMapWalkingRoute {
+  rides?: Array<{ instruction?: string; path?: AMapPoint[] }>;
   time?: number;
   distance?: number;
   steps?: Array<{ instruction?: string; path?: AMapPoint[] }>;
@@ -58,6 +59,32 @@ export interface AMapWalkingResult {
 }
 
 export type AMapSearchCallback = (status: string, result: AMapSearchResult) => void;
+
+// Keep SDK objects in this tab only. Identical requests share one callback fan-out.
+const pending = new Map<string, AMapSearchCallback[]>();
+const placesCache = new Map<string, { until: number; status: string; result: AMapSearchResult }>();
+
+export function shareSearch(key: string, run: (done: AMapSearchCallback) => void, receive: AMapSearchCallback) {
+  const hit = placesCache.get(key);
+  if (hit && hit.until > Date.now()) return receive(hit.status, hit.result);
+  placesCache.delete(key);
+  const existing = pending.get(key);
+  if (existing) { existing.push(receive); return; }
+  const listeners = [receive];
+  pending.set(key, listeners);
+  const timer = window.setTimeout(() => done("error", {}), 15000);
+  const done: AMapSearchCallback = (status, result) => {
+    if (pending.get(key) !== listeners) return;
+    window.clearTimeout(timer);
+    pending.delete(key);
+    if (status === "complete" || status === "no_data") {
+      if (placesCache.size >= 256) placesCache.delete(placesCache.keys().next().value!);
+      placesCache.set(key, { until: Date.now() + 30 * 60_000, status, result });
+    }
+    listeners.forEach(callback => callback(status, result));
+  };
+  try { run(done); } catch { done("error", {}); }
+}
 export type AMapRouteCallback = (status: string, result: AMapTransitResult | AMapWalkingResult | string) => void;
 
 export interface AMapOverlay {
@@ -65,12 +92,14 @@ export interface AMapOverlay {
 }
 
 export interface AMapMapInstance {
+  panTo?(position: AMapCoordinate, duration?: number): void;
   add(overlays: AMapOverlay | AMapOverlay[]): void;
   addControl(control: unknown): void;
   clearMap(): void;
   destroy(): void;
   on(event: "click", handler: (event: { lnglat: AMapPointLike }) => void): void;
-  on(event: "complete", handler: () => void): void;
+  on(event: "complete" | "moveend" | "zoomend", handler: () => void): void;
+  off?(event: "moveend" | "zoomend", handler: () => void): void;
   setFitView(
     overlays?: AMapOverlay[],
     immediately?: boolean,
@@ -80,6 +109,7 @@ export interface AMapMapInstance {
 }
 
 export interface AMapSdk {
+  Riding: AMapSdk["Walking"];
   Map: new (container: HTMLElement, options: Record<string, unknown>) => AMapMapInstance;
   Scale: new () => unknown;
   ToolBar: new () => unknown;
@@ -158,6 +188,7 @@ export async function loadAMap(config: AMapJsApiConfig): Promise<AMapSdk> {
         "AMap.PlaceSearch",
         "AMap.Transfer",
         "AMap.Walking",
+        "AMap.Riding",
       ],
     })).catch(error => {
       sdkPromise = null;

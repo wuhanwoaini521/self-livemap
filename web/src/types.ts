@@ -28,13 +28,16 @@ export interface LocationRef {
   entranceConfirmed: boolean;
 }
 
+export const travelLabels = { walking: "步行", riding: "骑行", transit: "公交" } as const;
+export type TravelMode = keyof typeof travelLabels;
+
 export interface Evidence {
   id: string;
   homeId: string;
   category: Category;
   origin: LocationRef;
   destination: LocationRef;
-  mode: "transit" | "walking";
+  mode: TravelMode;
   durationSec: number | null;
   distanceM: number | null;
   walkingM: number | null;

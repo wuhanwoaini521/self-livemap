@@ -1,15 +1,18 @@
+import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import { wgs84togcj02 } from "coordtransform";
 import { fetchAMapJsApiConfig } from "./api";
 import {
   loadAMap,
-  type AMapSearchCallback,
+  shareSearch,
   type AMapPoi,
   type AMapSdk,
 } from "./amap";
 import type { LocationRef } from "./types";
 
 interface Props {
+  panel: HTMLElement | null;
+  initialSearch?: string;
   preview: boolean;
   workplace: LocationRef | null;
   homes: LocationRef[];
@@ -79,22 +82,6 @@ function formatPoiDistance(value: AMapPoi["distance"]): string {
   return meters >= 1000 ? `${(meters / 1000).toFixed(1)} 公里直线` : `${Math.round(meters)} 米直线`;
 }
 
-// Share only requests that are still in flight. Each consumer keeps its own stale-result guard.
-const searches = new Map<string, AMapSearchCallback[]>();
-function shareSearch(key: string, run: (done: AMapSearchCallback) => void, receive: AMapSearchCallback) {
-  const existing = searches.get(key);
-  if (existing) { existing.push(receive); return; }
-  const listeners = [receive];
-  searches.set(key, listeners);
-  const timer = window.setTimeout(() => searches.delete(key), 15000);
-  const done: AMapSearchCallback = (status, result) => {
-    window.clearTimeout(timer);
-    if (searches.get(key) === listeners) searches.delete(key);
-    listeners.forEach(callback => callback(status, result));
-  };
-  try { run(done); } catch { done("error", {}); }
-}
-
 export function usePlaceSearch(sdk: AMapSdk | null, regionCode: string | undefined) {
   const [state, setState] = useState<SearchState>({ results: [], loading: false, error: null });
 
@@ -142,7 +129,7 @@ export function usePlaceSearch(sdk: AMapSdk | null, regionCode: string | undefin
   function suggest(query: string) {
     if (query.trim() && query.trim() === activeQuery.current) return;
     clear();
-    if (query.trim().length >= 2) debounce.current = window.setTimeout(() => search(query), 200);
+    if (query.trim().length >= 2) debounce.current = window.setTimeout(() => search(query), 220);
   }
   return { ...state, search, suggest, clear };
 }
@@ -169,6 +156,7 @@ function locationFromPoi(poi: AMapPoi, cityCode: string | undefined): LocationRe
 }
 
 export function LocationPicker({
+  panel, initialSearch = "",
   workplace,
   homes,
   onWorkplaceChange,
@@ -191,7 +179,8 @@ export function LocationPicker({
   const locateVersion = useRef(0);
   const [picking, setPicking] = useState(false);
   const [manual, setManual] = useState(false);
-  const [workQuery, setWorkQuery] = useState("");
+  const [workQuery, setWorkQuery] = useState(initialSearch);
+  const [matching, setMatching] = useState(!!initialSearch);
   const [pendingScenario, setPendingScenario] = useState(false);
   const autoComparison = useRef("");
   const [homeQuery, setHomeQuery] = useState("");
@@ -277,10 +266,14 @@ export function LocationPicker({
 
   // Catch input entered before the map SDK finished loading.
   useEffect(() => {
-    if (sdk && workQuery.trim()) workSearch.suggest(workQuery);
+    if (sdk && workQuery.trim()) {
+      if (matching) workSearch.search(workQuery);
+      else workSearch.suggest(workQuery);
+    }
   }, [sdk]);
 
   const changeQuery = (value: string, suggest = false) => {
+    setMatching(false);
     setPendingScenario(false);
     setPicking(false);
     locateVersion.current++;
@@ -312,8 +305,8 @@ export function LocationPicker({
     }, fail, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 });
   }
 
-  const setWorkplaceFromPoi = (poi: AMapPoi, source: "selection" | "preset") => {
-    const location = source === "selection" ? selectedWorkplace(poi) : locationFromPoi(poi, undefined);
+  const setWorkplaceFromPoi = (poi: AMapPoi) => {
+    const location = selectedWorkplace(poi);
     if (!location) return;
     const keyword = workQuery.trim();
     const next = [keyword, ...recent.filter(item => item !== keyword)].slice(0, 3);
@@ -348,8 +341,15 @@ export function LocationPicker({
   const removeHome = (id: string) => onHomesChange(homes.filter(home => home.id !== id));
 
   useEffect(() => {
+    if (!matching || !workSearch.results.length) return;
+    const exact = workSearch.results.filter(poi => poi.name?.trim() === workQuery.trim());
+    if (exact.length === 1) setWorkplaceFromPoi(exact[0]);
+    else document.getElementById("workplace-search")?.focus();
+  }, [matching, workSearch.results]);
+
+  useEffect(() => {
     if (!pendingScenario || !workSearch.results.length) return;
-    setWorkplaceFromPoi(workSearch.results[0], "preset");
+    setWorkplaceFromPoi(workSearch.results[0]);
   }, [pendingScenario, workSearch.results]);
 
   useEffect(() => {
@@ -365,7 +365,7 @@ export function LocationPicker({
     onScenario(scenario);
     setManual(false);
     if (workplace) {
-      if (recommendedNeighborhoods.length >= 2) onRecommend(recommendedHomesForComparison());
+      if (homes.length < 2 && recommendedNeighborhoods.length >= 2) onRecommend(recommendedHomesForComparison());
       return;
     }
     setWorkQuery(query);
@@ -373,16 +373,45 @@ export function LocationPicker({
     workSearch.search(query);
   };
 
+  const [width, setWidth] = useState(() => window.innerWidth);
+  const mobile = width < 900;
+  useEffect(() => {
+    const update = () => setWidth(window.innerWidth);
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+  const scenarios = <div className="scenario-row" role="group" aria-label="快捷场景和地点">
+        <button aria-pressed={activeScenario === "commute"} aria-label="单人通勤" onClick={() => runPreset("commute", "上海张江高科")}>单人通勤</button>
+        <button aria-pressed={activeScenario === "pair"} aria-label="双人折中" onClick={() => runPreset("pair", "上海张江高科")}>双人折中</button>
+        <button aria-pressed={activeScenario === "amenities"} aria-label="生活配套优先" onClick={() => runPreset("amenities", "上海张江高科")}>生活配套优先</button></div>;
   return (<>
     <aside className="filter-sidebar" aria-label="地点选择与生活半径筛选">
     <section className="location-picker" data-has-workplace={!!workplace} aria-label="工作地与筛选条件"
       data-search-status={sdk ? "ready" : unconfigured ? "not-configured" : connectionError ? "error" : "loading"}>
-      <div className="scenario-row" aria-label="快捷场景">
-        <span>快速开始</span>
-        <button aria-pressed={activeScenario === "commute"} aria-label="单人通勤" onClick={() => runPreset("commute", "上海张江高科")}>单人通勤</button>
-        <button aria-pressed={activeScenario === "pair"} aria-label="双人折中" onClick={() => runPreset("pair", "上海张江高科")}>双人折中</button>
-        <button aria-pressed={activeScenario === "amenities"} aria-label="生活配套优先" onClick={() => runPreset("amenities", "上海张江高科")}>生活配套优先</button>
-      </div>
+      {width > 1250 ? scenarios : !mobile &&
+      <select className="compact-scenario" aria-label="快捷场景" value="" onChange={event => {
+        const key = event.target.value;
+        if (key === "commute" || key === "pair" || key === "amenities") runPreset(key, "上海张江高科");
+      }}>
+        <option value="" disabled>场景</option>
+        <option value="commute">单人通勤</option>
+        <option value="pair">双人折中</option>
+        <option value="amenities">生活配套优先</option>
+      </select>}
+        {panel && (mobile || !workplace) && createPortal(<div className="quick-start-row">
+          {mobile && scenarios}
+          {!workplace && !picking && !workSearch.results.length && !workSearch.loading && <>
+          {[recent, ["大连海事大学", "北京中关村", "上海张江高科"].filter(item => !recent.includes(item))].map((items, index) => items.length > 0 &&
+            <div key={index} className="shortcut-places" role="group" aria-label={index ? "示例地点" : "最近搜索"}>
+              {!index && <span>最近</span>}
+              {items.map(term => <button key={term} title={term} onClick={() => { changeQuery(term); workSearch.search(term); }}>{term}</button>)}
+              {!index && <button aria-label="清空最近搜索" onClick={() => {
+                setRecent([]);
+                try { localStorage.removeItem(HISTORY_KEY); } catch { /* memory only */ }
+              }}>清空</button>}
+            </div>)}
+          </>}
+        </div>, panel)}
       {preview && <h2 id="location-picker-title" className="compact-title"><i>01</i>选择工作地</h2>}
       {workplace ? preview && <div className="work-tags">
         <div><strong>{workplace.label}</strong>
@@ -393,40 +422,30 @@ export function LocationPicker({
       </div> : <>
         <PlaceSearchField title="工作地" query={workQuery} setQuery={(value, composing) => changeQuery(value, !composing)} search={workSearch.search}
           loading={workSearch.loading} error={connectionError || positionError || workSearch.error} results={workSearch.results}
-          onSelect={poi => setWorkplaceFromPoi(poi, "selection")}
+          onSelect={poi => setWorkplaceFromPoi(poi)}
           buttonLabel="搜索工作地" onLocate={locate} locating={locating} />
+        {matching && <small role="status">{workSearch.results.length ? "请从高德结果中选择工作地，选定后继续选房。" :
+          workSearch.error || connectionError ? "请修改工作地名称后重试，已保留选房偏好。" : "正在匹配工作地…"}</small>}
         {!sdk && !connectionError && <small role="status">正在连接高德地图…</small>}
-        <div className="fallback-links">
-          <span>找不到工作地？</span>
+        {panel && createPortal(<div className="fallback-links">
           <button aria-expanded={picking} onClick={() => {
             changeQuery("");
             setPicking(!picking);
-          }}>{picking ? "收起地图" : "在地图上选点"}</button> /
+          }}>{picking ? "收起地图" : "地图选点"}</button>
           <button aria-expanded={manual} onClick={() => {
             changeQuery("");
             setManual(!manual);
             if (!manual) requestAnimationFrame(() => document.getElementById("home-search")?.focus());
           }}>{manual ? "收起手动选择" : "手动选小区"}</button>
-        </div>
+        </div>, panel)}
         {picking && sdk && <PointPicker sdk={sdk} onPick={point => {
           changeQuery("");
           setCity("");
           onWorkplaceChange(point);
         }} />}
-        {!picking && !workSearch.results.length && !workSearch.loading && <>
-          {[recent, ["大连海事大学", "北京中关村", "上海张江高科"].filter(item => !recent.includes(item))].map((items, index) => items.length > 0 &&
-            <div key={index} className="search-terms">
-              <span>{index ? "试试" : "最近搜索"}</span>
-              {items.map(term => <button key={term} onClick={() => { changeQuery(term); workSearch.search(term); }}>{term}</button>)}
-              {!index && <button onClick={() => {
-                setRecent([]);
-                try { localStorage.removeItem(HISTORY_KEY); } catch { /* memory only */ }
-              }}>清空</button>}
-            </div>)}
-        </>}
       </>}
       {children}
-      {(workplace || manual) && <div className="candidate-status-bar">
+      {panel && (workplace || manual) && createPortal(<div className="candidate-status-bar">
         {workplace && <div className="neighborhood-recommendations" aria-label="附近小区">
           {(!preview || manual) && recommendationsLoading && <p className="recommendation-status" role="status">正在查找附近小区…</p>}
           {(!preview || manual) && recommendationsError && <p className="field-message" role="alert">{recommendationsError}</p>}
@@ -466,7 +485,7 @@ export function LocationPicker({
           </ul>}
           {homes.length > 0 && <p className="location-note">地图点位可能在小区中心，请核对入口位置后再确认。</p>}
         </details>
-      </div>}
+      </div>, panel)}
       {error && <p className="field-message field-error" role="alert">{error}</p>}
     </section>
     </aside>

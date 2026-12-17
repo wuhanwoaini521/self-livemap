@@ -27,7 +27,7 @@ await page.addInitScript(() => {
   window.markerOptions = [];
   class Point { constructor(lng, lat) { this.lng = lng; this.lat = lat; } }
   class Empty {}
-  class Marker { constructor(options) { window.markerOptions.push(options); } }
+  class Marker { constructor(options) { this.options = options; window.markerOptions.push(options); } }
   class Polyline { constructor(options) { window.polylineOptions.push(options); } }
   const poi = (name, index) => ({
     name, type: "商务住宅;住宅小区", cityname: "合成城市", citycode: "000", id: name,
@@ -36,15 +36,28 @@ await page.addInitScript(() => {
   });
   window.AMapLoader = { load: async () => ({
     Map: class {
-      constructor(host) { host.textContent = "合成地图"; }
+      constructor(host) { this.host = host; }
       on(_, done) { done(); }
-      clearMap() {} addControl() {} destroy() {} add() {} setFitView() {}
+      clearMap() { this.host.replaceChildren(); }
+      addControl() {} destroy() {}
+      add(overlays) {
+        for (const marker of overlays.filter(item => item instanceof Marker)) {
+          const content = marker.options.content;
+          Object.assign(content.style, { position:"absolute", left:"35%", top:"33%" });
+          this.host.append(content);
+        }
+      }
+      setFitView(overlays, immediate, avoid) { window.lastFit = avoid;
+        window.fittedLabels = overlays.filter(item => item instanceof Marker).map(item => item.options.title); }
     },
     Scale: Empty, ToolBar: Empty, Marker, Circle: Empty, Polyline, LngLat: Point,
     PlaceSearch: class {
-      search(name, done) { done("complete", { pois: [poi(name, 10)] }); }
+      search(name, done) { done("complete", { pois: [poi(name, name === "新工作地" ? 11 : 10)] }); }
       searchNearBy(name, point, radius, done) {
         if (radius === 1000) window.amenityCalls++;
+        if (radius === 1000 && point.lng === 4 && ["菜市场", "超市"].includes(name)) {
+          return done("complete", { pois: name === "超市" ? [] : [poi("农鲜生超市", 69)] });
+        }
         const pois = name === "小区"
           ? Array.from({ length: 8 }, (_, i) => poi("合成小区" + (i + 1), i + 1))
           : [poi(name, 12)];
@@ -55,6 +68,12 @@ await page.addInitScript(() => {
       search(start, end, done) {
         window.routeCalls++;
         done("complete", { plans: [{ time: 300 + start.lng * 60 }] });
+      }
+    },
+    Riding: class {
+      search(start, end, done) {
+        window.routeCalls++;
+        done("complete", { routes: [{ time: 240, distance: 800, rides: [{ path: [start, end] }] }] });
       }
     },
     Walking: class {
@@ -78,13 +97,28 @@ try {
   for (const width of [320, 390, 756, 1280]) {
     await page.setViewportSize({ width, height: 820 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    if (width < 900) {
+      await page.waitForTimeout(300);
+      const sheet = await page.locator(".decision-sheet").boundingBox();
+      assert.ok(sheet.height < 300, "start sheet should fit its content");
+      const row = page.locator(".workbench-control-row");
+      assert.ok(await row.evaluate(node => node.scrollWidth <= node.clientWidth &&
+        [...node.querySelectorAll(".mobile-control,.filter-entry")].every(el => el.getBoundingClientRect().width > 0)));
+      await row.getByRole("button", {name:/权重/}).click();
+      const box = await row.locator(".workbench-weight").boundingBox();
+      assert.ok(box && box.x >= 0 && box.x + box.width <= width);
+      await page.screenshot({ path: `artifacts/fixtures/weight-${width}.png` });
+      await row.getByRole("button", {name:/权重/}).click();
+    }
     await page.screenshot({ path: `artifacts/fixtures/first-${width}.png` });
   }
 
   await btn("单人通勤").click();
   await ready("已分析 5 个小区");
   await page.locator(".result-card").first().waitFor();
-  await page.waitForFunction(() => window.amenityCalls === 12 &&
+  await page.waitForFunction(() => window.amenityCalls === 8);
+  await btn(/查本组配套与评分/).click();
+  await page.waitForFunction(() => window.amenityCalls === 16 &&
     !document.querySelector(".result-list").innerText.includes("查询中"));
   assert.equal(await page.locator(".result-card").count(), 4);
   assert.equal(await page.evaluate(() => window.routeCalls), 5);
@@ -118,6 +152,60 @@ try {
   assert.equal(await page.locator(".result-card[data-map-selected=true]").count(), 1);
   await page.screenshot({ path: "artifacts/fixtures/workbench-mock.png" });
 
+  for (const width of [900, 320, 390]) {
+    await page.setViewportSize({ width, height: 820 });
+    await page.waitForTimeout(350);
+    if (width < 900) {
+      assert.equal(await page.locator(".view-switch").isVisible(), false);
+      const pins = page.locator(".time-pin");
+      assert.equal(await pins.filter({hasText:"★"}).count(), 1);
+      assert.ok(await page.locator(".time-pin,.amap-location-pin-destination").evaluateAll(nodes => {
+        const boxes = nodes.map(node => node.getBoundingClientRect());
+        return boxes.length === 5 && boxes.every((a,i) => boxes.slice(i+1).every(b =>
+          a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom));
+      }));
+      const [top, bottom, left, right] = await page.evaluate(() => window.lastFit);
+      const sheet = await page.locator(".decision-sheet").boundingBox();
+      assert.ok(bottom >= sheet.height && left === right && top + bottom < 820);
+      const [route, nearby, compare] = await page.locator(".result-card").first().locator("footer button")
+        .evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().toJSON()));
+      assert.ok(route.y === compare.y && nearby.x - route.right >= 7 && compare.x - nearby.right >= 7 && compare.right < width);
+    }
+    await page.screenshot({ path: `artifacts/fixtures/results-${width}.png` });
+  }
+  const crossCategory = page.locator(".result-card").filter({hasText:"合成小区4"});
+  assert.match(await crossCategory.locator('[data-kind="超市"]').innerText(), /690/);
+  await crossCategory.getByRole("button", { name:"周边配套" }).click();
+  await page.locator(".life-groups button").filter({hasText:"农鲜生超市"}).waitFor();
+  assert.match(await page.locator(".life-groups").innerText(), /直线 690 米/);
+  await page.waitForTimeout(350);
+  assert.ok(await page.locator(".life-groups button").first().evaluate(node => node.offsetHeight < 95));
+  await page.screenshot({path:"artifacts/fixtures/nearby-mobile.png"});
+  await btn("返回候选列表").click();
+  const handle = page.locator(".sheet-handle");
+  await handle.click();
+  await page.waitForTimeout(320);
+  await handle.click();
+  await page.waitForTimeout(320);
+  for (const [dy, snap] of [[-150, "full"], [170, "half"], [180, "collapsed"], [-180, "half"]]) {
+    const rect = await handle.boundingBox();
+    await page.mouse.move(180, rect.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(180, rect.y + 20 + dy, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForTimeout(320);
+    assert.equal(await page.locator(".decision-sheet").getAttribute("data-snap"), snap);
+  }
+  await handle.click();
+  await page.waitForTimeout(320);
+  await btn("加入对比").first().click();
+  await btn("加入对比").first().click();
+  await btn("并排对比").click();
+  assert.equal(await page.locator(".compare-dialog[open] thead th").count(), 3);
+  await page.locator(".compare-dialog").getByText("关闭", { exact: true }).click();
+  await page.locator(".compare-bar div button").first().click();
+  await page.locator(".compare-bar div button").first().click();
+  await page.setViewportSize({ width: 1280, height: 820 });
   await btn(/一句话设置条件/).first().click();
   await page.getByLabel("一句话设置条件").fill("如果愿意多走十分钟，优先看生活配套");
   await btn("AI 理解需求").click();
@@ -140,6 +228,20 @@ try {
   await page.getByLabel("通勤方式").getByRole("button", { name: "公交", exact: true }).click();
   await ready("已分析 5 个小区");
   assert.equal(await page.evaluate(() => window.routeCalls), 14);
+  await page.getByLabel("通勤方式").getByRole("button", { name: "骑行", exact: true }).click();
+  await page.locator(".commute-data").filter({ hasText: "骑行通勤 4分钟" }).first().waitFor();
+  assert.equal(await page.evaluate(() => window.amenityCalls), 16);
+  await page.setViewportSize({ width: 320, height: 720 });
+  await btn("更换工作地").click();
+  await page.getByPlaceholder("输入公司、园区或地铁站").fill("新工作地");
+  await page.locator(".place-results button").first().click();
+  await page.waitForFunction(() => window.fittedLabels.includes("新工作地") &&
+    !window.fittedLabels.includes("上海张江高科") && window.fittedLabels.length > 1);
+  await page.locator(".result-card .score-details summary").first().click();
+  const expanded = page.locator(".result-card:has(details[open])").first();
+  await expanded.locator("h3").evaluate(node => { node.textContent = "较长的小区名称用于核对展开后的操作区域"; });
+  assert.ok(await expanded.evaluate(node => node.scrollWidth <= node.clientWidth &&
+    node.querySelector("footer").getBoundingClientRect().top >= node.querySelector("details").getBoundingClientRect().bottom));
   assert.deepEqual(errors, []);
   console.log("Spatial workbench browser flow passed");
 } finally {

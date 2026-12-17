@@ -65,7 +65,7 @@ class Evidence(ApiModel):
     category: Category
     origin: LocationRef
     destination: LocationRef
-    mode: Literal["transit", "walking"]
+    mode: Literal["transit", "walking", "riding"]
     duration_sec: int | None = Field(default=None, ge=0)
     distance_m: int | None = Field(default=None, ge=0)
     walking_m: int | None = Field(default=None, ge=0)

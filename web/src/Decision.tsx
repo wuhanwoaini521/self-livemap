@@ -3,22 +3,23 @@ import { fetchAMapJsApiConfig } from "./api";
 import { loadAMap, type AMapSdk } from "./amap";
 import { calculateAMapEvidence } from "./amapRoutes";
 import { selectedWorkplace, PlaceSearchField, usePlaceSearch } from "./LocationPicker";
-import { duration } from "./Results";
+import { duration, verifiedRoute } from "./Results";
 import { homeKey } from "./Neighborhood";
-import type { Evidence, LocationRef, Requirement } from "./types";
+import { travelLabels, type TravelMode, type Evidence, type LocationRef, type Requirement } from "./types";
 
 type Ranked = { index: number; status: "pass" | "over" | "unknown" };
 const labels = { pass: "双方符合", over: "第二人超时", unknown: "待核实" };
 
-export function PairPlanner({ homes, first, onMapRoutes }: {
+export function PairPlanner({ homes, first, onSummary, onMapRoutes }: {
   homes: LocationRef[]; first: Evidence[];
+  onSummary: (summary: string) => void;
   onMapRoutes: (target: LocationRef | null, routes: Evidence[]) => void;
 }) {
   const [sdk, setSdk] = useState<AMapSdk | null>(null);
   const [query, setQuery] = useState("");
   const [target, setTarget] = useState<LocationRef | null>(null);
   const [minutes, setMinutes] = useState(30);
-  const [walking, setWalking] = useState(true);
+  const [mode, setMode] = useState<TravelMode>("walking");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [routes, setRoutes] = useState(new Map<string, Evidence>());
@@ -26,18 +27,18 @@ export function PairPlanner({ homes, first, onMapRoutes }: {
   const [retry, setRetry] = useState(0);
   const search = usePlaceSearch(sdk, undefined);
   useEffect(() => {
-    onMapRoutes(target, [...routes.values()].filter(route => route.mode === (walking ? "walking" : "transit")));
-  }, [onMapRoutes, routes, target, walking]);
+    onMapRoutes(target, [...routes.values()].filter(route => route.mode === mode));
+  }, [onMapRoutes, routes, target, mode]);
   useEffect(() => {
     fetchAMapJsApiConfig().then(loadAMap).then(setSdk).catch(() => setMessage("地图暂未连接"));
   }, []);
-  const keyOf = (home: LocationRef) => JSON.stringify([homeKey(home), target && homeKey(target), walking]);
+  const keyOf = (home: LocationRef) => JSON.stringify([homeKey(home), target && homeKey(target), mode]);
   const missing = homes.filter(home => !routes.has(keyOf(home)));
   const data = homes.map(home => {
     const a = first.find(item => item.category === "commute" && item.homeId === home.id);
     const b = routes.get(keyOf(home));
-    return { first: a && !a.errorCode && a.origin.entranceConfirmed && a.destination.entranceConfirmed ? a.durationSec : null,
-      second: b && !b.errorCode && home.entranceConfirmed && target?.entranceConfirmed ? b.durationSec : null };
+    return { first: a && verifiedRoute(a) ? a.durationSec : null,
+      second: b && verifiedRoute(b) ? b.durationSec : null };
   });
   const key = JSON.stringify({ minutes, candidates: data });
   const ready = !!target?.entranceConfirmed && homes.length > 0 && !missing.length;
@@ -52,11 +53,30 @@ export function PairPlanner({ homes, first, onMapRoutes }: {
       }).catch(() => { if (!controller.signal.aborted) setMessage("双人比较暂不可用，请重试。"); });
     return () => controller.abort();
   }, [key, ready, retry]);
+  const qualified = ready && report?.key === key ? report.rows.flatMap(({index, status}) => {
+    const { first, second } = data[index];
+    return status === "pass" && first != null && second != null
+      ? [{ label: homes[index].label, first, second, longest: Math.max(first, second), sum: first + second }] : [];
+  }) : [];
+  const [best, nextBest] = qualified;
+  let summary = "";
+  if (best) {
+    const gap = Math.abs(best.first - best.second);
+    summary = best.label + " · 第一人 " + duration(best.first) + "，第二人 " + duration(best.second) +
+      (gap ? "，" + (best.first > best.second ? "第一人" : "第二人") + "多用 " + duration(gap) : "，两人用时相同") + "。";
+    if (!nextBest) summary += "只有这一处双方达标，暂无其他可比较方案。";
+    else if (best.longest < nextBest.longest) summary += "相比" + nextBest.label + "，较长一程从" +
+      duration(nextBest.longest) + "缩短至" + duration(best.longest) + "，优先减轻通勤较久一方的负担。";
+    else summary += "与" + nextBest.label + "的最长单程相同，" + (best.sum === nextBest.sum ?
+      "总用时也相同，两处并列。" : "两人合计少用" + duration(nextBest.sum - best.sum) + "。");
+  } else if (ready && report?.key === key) summary = "暂无双方都达标且路线完整的候选。";
+  useEffect(() => { onSummary(summary); }, [summary, onSummary]);
+
   async function plan() {
     if (!target || busy) return;
     setBusy(true);
     try {
-      const result = await calculateAMapEvidence(missing, target, ["commute"], [], setMessage, walking);
+      const result = await calculateAMapEvidence(missing, target, ["commute"], [], setMessage, mode);
       const next = new Map(routes);
       for (const home of missing) {
         const route = result.find(item => item.homeId === home.id);
@@ -77,20 +97,21 @@ export function PairPlanner({ homes, first, onMapRoutes }: {
         <button disabled={busy} onClick={() => { setTarget(null); setRoutes(new Map()); }}>换第二工作地</button>
       </div>}
     <div className="advice">
-      <select aria-label="第二人出行方式" value={walking ? "步行" : "公交"} onChange={e => setWalking(e.target.value === "步行")}>
-        <option>步行</option><option>公交</option></select>
+      <select aria-label="第二人出行方式" value={mode} onChange={e => setMode(e.target.value as TravelMode)}>
+        {Object.entries(travelLabels).map(([key,label]) => <option value={key} key={key}>{label}</option>)}</select>
       <select aria-label="第二人时间上限" value={minutes} onChange={e => setMinutes(Number(e.target.value))}>
         {[15,30,45,60].map(m => <option key={m} value={m}>{m} 分钟</option>)}</select>
       {target?.entranceConfirmed && missing.length > 0 && <button disabled={busy} onClick={plan}>规划第二人路线（{missing.length} 条）</button>}
     </div>
     {message && <p role="status">{message}</p>}
     {ready && message.includes("比较暂不可用") && <button onClick={() => {setMessage("");setRetry(r => r+1);}}>重试判定</button>}
+    {summary && <p className="pair-explanation">{summary} 均衡度为较短用时占较长用时的比例，仅供参考。</p>}
     {ready && report?.key === key && report.rows.map(({index, status}) => {
       const first = data[index].first;
       const second = data[index].second;
       const difference = first == null || second == null ? null : Math.abs(first - second);
-      const longest = Math.max(first ?? 0, second ?? 0);
-      const balance = difference == null ? null : longest === 0 ? 100 : Math.round((1 - difference / longest) * 100);
+      const longest = first == null || second == null ? null : Math.max(first, second);
+      const balance = difference == null || longest == null ? null : longest === 0 ? 100 : Math.round((1 - difference / longest) * 100);
       return <p className="pair-result" key={homes[index].id}>
         <strong>{homes[index].label} · {labels[status]}</strong>
         <span>第一人 {duration(first)}</span><span>第二人 {duration(second)}</span>
@@ -102,9 +123,9 @@ export function PairPlanner({ homes, first, onMapRoutes }: {
   </section>;
 }
 
-export type Plan = { rules: Requirement[]; walking: boolean; weight: number };
+export type Plan = { rules: Requirement[]; mode: TravelMode; weight: number };
 export function PlanHistory({ plan, restore, describe }: {
-  plan: Plan; restore: (value: Plan) => void; describe: (r: Requirement, walk: boolean) => string;
+  plan: Plan; restore: (value: Plan) => void; describe: (r: Requirement, mode: TravelMode) => string;
 }) {
   const [history, setHistory] = useState<Plan[]>([]);
   const [saved, setSaved] = useState<Plan[]>([]);
@@ -121,7 +142,7 @@ export function PlanHistory({ plan, restore, describe }: {
     <button onClick={() => setSaved(active ? saved.filter(p => JSON.stringify(p) !== key) : add)}> {active ? "取消收藏" : "收藏当前方案"}</button>
     <button onClick={() => {setHistory([]);setSaved([]);}}>清空记录</button>
     {[...saved, ...history.filter(p => !saved.some(s => JSON.stringify(s) === JSON.stringify(p)))].map(p =>
-      <p key={JSON.stringify(p)}>{saved.includes(p) && "★ "}{p.rules.map(r => describe(r,p.walking)).join(" · ")} · 通勤权重 {p.weight}%
+      <p key={JSON.stringify(p)}>{saved.includes(p) && "★ "}{p.rules.map(r => describe(r,p.mode)).join(" · ")} · 通勤权重 {p.weight}%
         {JSON.stringify(p) === key ? "（当前）" : <button onClick={() => restore(p)}>恢复方案</button>}</p>)}
   </details>;
 }

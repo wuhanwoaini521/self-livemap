@@ -26,7 +26,7 @@ day = date.today()
 def bucket(path: str):
     if path.startswith("/_AMapService/v3/place/"):
         return "search"
-    if path.startswith("/_AMapService/v3/direction/"):
+    if path.startswith(("/_AMapService/v3/direction/", "/_AMapService/v4/direction/", "/_AMapService/v5/direction/")):
         return "route"
     if path == "/api/v1/ai/interpret":
         return "ai"

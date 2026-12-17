@@ -36,6 +36,9 @@ export interface MapSceneMarker {
   homeId: string | null;
   candidateIndex: number | null;
   active?: boolean;
+  score?: number | null;
+  partner?: number | null;
+  tag?: string;
   seconds?: number | null;
 }
 

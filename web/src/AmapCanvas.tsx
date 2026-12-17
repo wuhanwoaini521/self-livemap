@@ -8,6 +8,7 @@ import type { LocationRef } from "./types";
 export type AMapStatus = "checking" | "not-configured" | "loading" | "ready" | "error";
 
 interface Props {
+  inset: number;
   scene: MapScene;
   onPick: (id: string) => void;
   onStatusChange: (status: AMapStatus) => void;
@@ -37,7 +38,7 @@ function mapCoordinate(location: LocationRef): AMapCoordinate | null {
 }
 
 function markerText(marker: MapSceneMarker): string {
-  if (marker.kind === "destination") return "终";
+  if (marker.kind === "destination") return marker.tag ?? "终";
   return marker.candidateIndex === null ? "起" : candidateLabel(marker.candidateIndex);
 }
 
@@ -55,8 +56,10 @@ function createMarker(sdk: AMapSdk, marker: MapSceneMarker, coordinate: AMapCoor
   if (selectable) {
     const time = marker.seconds == null ? "待查" : Math.ceil(marker.seconds / 60) + "分";
     content.className = "time-pin" + (marker.active ? " is-current" : "");
-    content.style.opacity = marker.active ? "1" : "0.5";
-    content.textContent += " · " + time;
+    content.style.opacity = marker.active ? "1" : "0.9";
+    content.textContent += (marker.active ? " · " : " ") + time;
+    if (marker.partner != null) content.textContent += " / " + Math.ceil(marker.partner / 60) + "分";
+    if (marker.active && marker.score != null) content.textContent += " · ★ " + marker.score;
     content.setAttribute("aria-pressed", String(marker.active));
     content.setAttribute("aria-label", marker.location.label + " " + time);
     content.onclick = event => {
@@ -77,6 +80,34 @@ function createMarker(sdk: AMapSdk, marker: MapSceneMarker, coordinate: AMapCoor
     anchor: "bottom-center",
     title: marker.location.label,
   });
+}
+
+// Shift only the label. The marker anchor and route geometry stay at the POI.
+function separateLabels(host: HTMLElement, inset: number) {
+  const pins = [...host.querySelectorAll<HTMLElement>(".time-pin")];
+  pins.forEach(pin => pin.style.removeProperty("translate"));
+  const bounds = host.getBoundingClientRect();
+  const placed = [...host.querySelectorAll(".amap-location-pin-destination")].map(node => node.getBoundingClientRect());
+  const candidates = pins.map(pin => ({
+    pin, box: pin.getBoundingClientRect(), name: pin.querySelector(".pin-name")?.getBoundingClientRect(),
+  })).sort((a, b) => Number(!!b.name) - Number(!!a.name));
+  for (const { pin, box, name } of candidates) {
+    const stepY = box.height + 6;
+    const stepX = box.width + 6;
+    const offsets = [[0, 0], [0, -stepY], [0, stepY], [-stepX, 0], [stepX, 0],
+      [-stepX, -stepY], [stepX, -stepY], [-stepX, stepY], [stepX, stepY], [0, -2 * stepY], [0, 2 * stepY]];
+    const areas = name ? [box, name] : [box];
+    const [x, y] = offsets.find(([dx, dy]) => areas.every(area => {
+      const left = area.left + dx, right = area.right + dx, top = area.top + dy, bottom = area.bottom + dy;
+      return left >= bounds.left && right <= bounds.right && top >= bounds.top + 100 && bottom <= bounds.bottom - inset &&
+        !placed.some(other => left < other.right + 3 && right > other.left - 3 &&
+          top < other.bottom + 3 && bottom > other.top - 3);
+    })) ?? [0, 0];
+    pin.style.translate = x + "px " + y + "px";
+    pin.style.setProperty("--pin-offset", Math.hypot(x, y) + "px");
+    pin.style.setProperty("--pin-angle", Math.atan2(-y, -x) + "rad");
+    for (const area of areas) placed.push(new DOMRect(area.left + x, area.top + y, area.width, area.height));
+  }
 }
 
 function createOverlays(sdk: AMapSdk, scene: MapScene, pick: Props["onPick"]) {
@@ -138,7 +169,7 @@ function createOverlays(sdk: AMapSdk, scene: MapScene, pick: Props["onPick"]) {
 }
 
 function MapNotice({ status, hasMarkers, hasRoutes, hasRouteEvidence }: { status: AMapStatus; hasMarkers: boolean; hasRoutes: boolean; hasRouteEvidence: boolean }) {
-  if (status === "ready" && hasMarkers && (hasRoutes || !hasRouteEvidence)) return null;
+  if (status === "ready" && (hasRoutes || !hasRouteEvidence)) return null;
 
   const content = (() => {
     switch (status) {
@@ -172,11 +203,21 @@ function MapNotice({ status, hasMarkers, hasRoutes, hasRouteEvidence }: { status
   );
 }
 
-export function AmapCanvas({ scene, onStatusChange, onPick }: Props) {
+export function AmapCanvas({ scene, inset, onStatusChange, onPick }: Props) {
   const pick = useRef(onPick);
   useEffect(() => { pick.current = onPick; }, [onPick]);
   const hostRef = useRef<HTMLDivElement>(null);
   const fittedScene = useRef("");
+  const [size, setSize] = useState({ width: 0, height: 0 });
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      setSize({ width, height });
+    });
+    observer.observe(hostRef.current!);
+    return () => observer.disconnect();
+  }, []);
+  const lastHome = useRef<string | null>(null);
   const [mapState, setMapState] = useState<AMapInstanceState | null>(null);
   const [status, setStatus] = useState<AMapStatus>("checking");
   const hasRoutes = scene.routes.some(route => route.evidence.source === "amap" && (route.path?.length ?? 0) >= 2);
@@ -222,7 +263,7 @@ export function AmapCanvas({ scene, onStatusChange, onPick }: Props) {
 
         map = new sdk.Map(host, {
           viewMode: "2D",
-          zoom: 5,
+          zoom: 11,
           mapStyle: "amap://styles/whitesmoke",
           resizeEnable: true,
           dragEnable: true,
@@ -249,21 +290,47 @@ export function AmapCanvas({ scene, onStatusChange, onPick }: Props) {
   }, [onStatusChange]);
 
   useEffect(() => {
-    if (!mapState) return;
+    if (!mapState || status !== "ready" || !size.width || !size.height) return;
     const { overlays, fitOverlays } = createOverlays(mapState.sdk, scene, id => pick.current(id));
     mapState.map.clearMap();
     if (overlays.length > 0) mapState.map.add(overlays);
     // Keep the user's zoom and pan while switching between the same candidates.
+    // AMap avoid is [top, bottom, left, right], unlike CSS shorthand.
+    const top = inset ? Math.min(scene.ranges.length ? 230 : 180, Math.floor(size.height * .34)) : 90;
+    const bottom = inset ? Math.min(inset + 26, Math.max(0, size.height - top - 72)) : 54;
+    const side = inset ? Math.min(72, Math.floor(size.width * .18)) : 45;
     const fitKey = JSON.stringify([
-      scene.markers.map(marker => mapCoordinate(marker.location)),
-      scene.routes.map(route => [route.id, route.path?.length]),
+      size, top, bottom, side,
+      scene.markers.map(marker => [marker.location.id, mapCoordinate(marker.location)]).sort(),
+      scene.routes.map(route => [route.id, route.path?.length]).sort(),
       scene.ranges.map(range => range.radiusM),
     ]);
     if (fitOverlays.length > 0 && fittedScene.current !== fitKey) {
-      mapState.map.setFitView(fitOverlays, false, [72, 52, 45, 52], 16);
+      mapState.map.setFitView(fitOverlays, false, [top, bottom, side, side], 16);
+    } else {
+      const active = scene.markers.find(marker => marker.active);
+      const point = active && mapCoordinate(active.location);
+      if (point && active.homeId !== lastHome.current && !inset) mapState.map.panTo?.(point, 280);
     }
+    lastHome.current = scene.markers.find(marker => marker.active)?.homeId ?? null;
     fittedScene.current = fitKey;
-  }, [mapState, scene]);
+    if (!inset) return;
+    let frame = 0;
+    const arrange = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (hostRef.current) separateLabels(hostRef.current, inset);
+      });
+    };
+    arrange();
+    mapState.map.on("moveend", arrange);
+    mapState.map.on("zoomend", arrange);
+    return () => {
+      cancelAnimationFrame(frame);
+      mapState.map.off?.("moveend", arrange);
+      mapState.map.off?.("zoomend", arrange);
+    };
+  }, [mapState, scene, inset, size, status]);
 
   const hasMarkers = scene.markers.some(marker => mapCoordinate(marker.location));
 

@@ -17,6 +17,8 @@ _JSAPI_SERVICE_PATHS = {
     "v3/place/around",
     "v3/direction/transit/integrated",
     "v3/direction/walking",
+    "v4/direction/bicycling",
+    "v5/direction/bicycling",
 }
 
 
