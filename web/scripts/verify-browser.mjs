@@ -41,7 +41,7 @@ async function searchAndSelect(inputLabel, buttonLabel, keyword, resultIncludes)
 
 try {
   await page.goto(baseUrl, { waitUntil: "domcontentloaded" });
-  await page.getByRole("heading", { name: "日常路线对比" }).waitFor();
+  await page.getByRole("heading", { name: "基于高德地图的 AI 空间选房决策助手" }).waitFor();
   await page.waitForFunction(() => {
     const status = document.querySelector(".location-picker")?.getAttribute("data-search-status");
     return ["not-configured", "ready", "error"].includes(status ?? "");

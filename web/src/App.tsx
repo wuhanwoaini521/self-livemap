@@ -583,7 +583,7 @@ export function App() {
         <span className="brand">
           <img src="/favicon.svg" width="34" height="34" alt="" />住这儿
         </span>
-        <h1>日常路线对比</h1>
+        <h1>基于高德地图的 AI 空间选房决策助手</h1>
       </header>
       <main id="top" className="page-content">
         <div className="comparison-workspace">

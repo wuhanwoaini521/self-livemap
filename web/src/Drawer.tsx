@@ -58,7 +58,7 @@ export function Drawer({ snap, onSnap, onInset, count, children }: {
       onClick={event => {
         if (!event.detail || !suppressClick.current) onSnap(stops[(stops.indexOf(snap) + 1) % 3]);
       }}>
-      <i />{count ? count + " 个候选小区" : "住这儿 · 日常路线对比"}
+      <i />{count ? count + " 个候选小区" : "住这儿 · 基于高德地图的 AI 空间选房决策助手"}
       <span>{snap === "full" ? "收起看地图" : snap === "half" ? "展开列表" : "查看列表"}<UiIcon name="arrow" /></span>
     </button>
     <div className="decision-scroll">{children}</div>
