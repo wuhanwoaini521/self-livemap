@@ -10,8 +10,9 @@ import { travelLabels, type TravelMode, type Evidence, type LocationRef, type Re
 type Ranked = { index: number; status: "pass" | "over" | "unknown" };
 const labels = { pass: "双方符合", over: "第二人超时", unknown: "待核实" };
 
-export function PairPlanner({ homes, first, onSummary, onMapRoutes }: {
+export function PairPlanner({ homes, first, onSummary, onMapRoutes, onRanking }: {
   homes: LocationRef[]; first: Evidence[];
+  onRanking: (ids: string[], busy: boolean, error: boolean) => void;
   onSummary: (summary: string) => void;
   onMapRoutes: (target: LocationRef | null, routes: Evidence[]) => void;
 }) {
@@ -21,6 +22,7 @@ export function PairPlanner({ homes, first, onSummary, onMapRoutes }: {
   const [minutes, setMinutes] = useState(30);
   const [mode, setMode] = useState<TravelMode>("walking");
   const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<"plan" | "report" | null>(null);
   const [message, setMessage] = useState("");
   const [routes, setRoutes] = useState(new Map<string, Evidence>());
   const [report, setReport] = useState<{key: string; rows: Ranked[]}>();
@@ -44,20 +46,26 @@ export function PairPlanner({ homes, first, onSummary, onMapRoutes }: {
   const ready = !!target?.entranceConfirmed && homes.length > 0 && !missing.length;
   useEffect(() => {
     if (!ready) return;
+    setFailure(null);
+    setMessage("");
     const controller = new AbortController();
     fetch("/api/v1/pair", { method: "POST", headers: {"Content-Type":"application/json"}, body: key, signal: controller.signal })
       .then(async response => {
         if (!response.ok) throw Error();
         const rows = await response.json();
         if (!controller.signal.aborted) setReport({key, rows});
-      }).catch(() => { if (!controller.signal.aborted) setMessage("双人比较暂不可用，请重试。"); });
+      }).catch(() => { if (!controller.signal.aborted) { setFailure("report"); setMessage("双人比较暂不可用，请重试。"); } });
     return () => controller.abort();
   }, [key, ready, retry]);
   const qualified = ready && report?.key === key ? report.rows.flatMap(({index, status}) => {
     const { first, second } = data[index];
     return status === "pass" && first != null && second != null
-      ? [{ label: homes[index].label, first, second, longest: Math.max(first, second), sum: first + second }] : [];
+      ? [{ id: homes[index].id, label: homes[index].label, first, second, longest: Math.max(first, second), sum: first + second }] : [];
   }) : [];
+  const unavailable = !!target && (failure === "plan" || (ready && failure === "report"));
+  useEffect(() => {
+    onRanking(qualified.map(row => row.id), busy || (ready && report?.key !== key && !unavailable), unavailable);
+  }, [qualified, busy, ready, report?.key, key, unavailable, onRanking]);
   const [best, nextBest] = qualified;
   let summary = "";
   if (best) {
@@ -74,6 +82,7 @@ export function PairPlanner({ homes, first, onSummary, onMapRoutes }: {
 
   async function plan() {
     if (!target || busy) return;
+    setFailure(null);
     setBusy(true);
     try {
       const result = await calculateAMapEvidence(missing, target, ["commute"], [], setMessage, mode);
@@ -84,7 +93,7 @@ export function PairPlanner({ homes, first, onSummary, onMapRoutes }: {
       }
       setRoutes(next);
       setMessage("");
-    } catch { setMessage("路线查询失败，请重试。"); }
+    } catch { setFailure("plan"); setMessage("路线暂不可用，请重试。"); }
     finally { setBusy(false); }
   }
   if (!homes.length) return <p>请先取得第一人符合条件的小区。</p>;
@@ -104,7 +113,7 @@ export function PairPlanner({ homes, first, onSummary, onMapRoutes }: {
       {target?.entranceConfirmed && missing.length > 0 && <button disabled={busy} onClick={plan}>规划第二人路线（{missing.length} 条）</button>}
     </div>
     {message && <p role="status">{message}</p>}
-    {ready && message.includes("比较暂不可用") && <button onClick={() => {setMessage("");setRetry(r => r+1);}}>重试判定</button>}
+    {ready && failure === "report" && <button onClick={() => {setMessage("");setRetry(r => r+1);}}>重试判定</button>}
     {summary && <p className="pair-explanation">{summary} 均衡度为较短用时占较长用时的比例，仅供参考。</p>}
     {ready && report?.key === key && report.rows.map(({index, status}) => {
       const first = data[index].first;

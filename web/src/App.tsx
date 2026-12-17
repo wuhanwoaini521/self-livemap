@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { Conclusion, Delta, Trace, measurements, type Baseline, type Intent } from "./Agent";
 import { Drawer, type Snap } from "./Drawer";
 import { travelLabels, type TravelMode, places, type Facility } from "./types";
 import { reevaluateComparison } from "./api";
 import { homeKey, Neighborhood, type LocalTrip } from "./Neighborhood";
-import { calculateAMapEvidence, type NeighborhoodSession } from "./amapRoutes";
-import { CompareBar, ResultList, ordered, useScores, verifiedRoute, type Order } from "./Results";
+import { calculateAMapEvidence, nearbyServices, serviceTypes, type NeighborhoodSession } from "./amapRoutes";
+import { CompareBar, ResultList, categories, ordered, useScores, verifiedRoute, type Order } from "./Results";
 import { LocationPicker } from "./LocationPicker";
 import { Recommendation, Advice, ChangePreview, useAdvisor } from "./Advisor";
 import { PairPlanner, PlanHistory } from "./Decision";
@@ -19,6 +20,8 @@ import type {
   Requirement,
   Verdict,
 } from "./types";
+
+const exampleRequest = "我在大连海事大学上班，步行不超过20分钟，周边要方便买菜";
 
 const INITIAL_REQUIREMENTS: Requirement[] = [
   { id: "commute-limit", category: "commute", metric: "durationSec", maxValue: 30 * 60, required: true },
@@ -138,6 +141,14 @@ export function App() {
   const [order, setOrder] = useState<Order>("综合评分");
   const [weight, setWeight] = useState(60);
   const [activeScenario, setActiveScenario] = useState<"commute" | "pair" | "amenities" | null>(null);
+  const [baseline, setBaseline] = useState<Baseline | null>(null);
+  const [pairSort, setPairSort] = useState(false);
+  const [pairState, setPairState] = useState({ ids: [] as string[], busy: false, error: false });
+  const updatePairRanking = useCallback((ids: string[], busy: boolean, error: boolean) => {
+    setPairState(previous => previous.busy === busy && previous.error === error &&
+      previous.ids.length === ids.length && ids.every((id, i) => previous.ids[i] === id)
+      ? previous : {ids, busy, error});
+  }, []);
   const [pairExpanded, setPairExpanded] = useState(false);
   const [pairMap, setPairMap] = useState<{ target: LocationRef; routes: Evidence[] } | null>(null);
   const syncPairMap = useCallback((target: LocationRef | null, routes: Evidence[]) => {
@@ -190,6 +201,8 @@ export function App() {
   const comparisonPending = calculating || evaluating || Boolean(evidence && currentEvaluationKey !== lastEvaluatedKey.current);
 
   const clearComparison = () => {
+    setBaseline(null);
+    setPairSort(false);
     setEvidence(null);
     setEvaluating(false);
     setComparison(null);
@@ -199,12 +212,14 @@ export function App() {
   };
 
   const updateWorkplace = (location: LocationRef | null) => {
+    setBaseline(null);
     if (!location) autoScored.current = false;
     if (workplace?.id !== location?.id) {
       setRoutePreview(false);
       setSnap("half");
     }
     if (workplace && workplace.id !== location?.id) {
+      setPairState({ids: [], busy: false, error: false});
       setPairMap(null);
       setPairSummary("");
       advisor.clear(true);
@@ -234,6 +249,7 @@ export function App() {
   };
 
   const updateHomes = (locations: LocationRef[]) => {
+    setBaseline(null);
     const retained = new Set(locations.map(homeKey));
     setScoreRequests(prev => prev.filter(id => locations.some(home => home.id === id)));
     for (const key of sessions.keys()) if (!retained.has(key)) sessions.delete(key);
@@ -249,6 +265,7 @@ export function App() {
   };
 
   const confirmDestination = (evidenceId: string) => {
+    setBaseline(null);
     setEvidence(current => current?.map(item => item.id === evidenceId && item.category !== "commute"
       ? { ...item, destination: { ...item.destination, entranceSource: "user", entranceConfirmed: true } }
       : item) ?? null);
@@ -266,6 +283,7 @@ export function App() {
 
   const compare = async (selectedHomes: LocationRef[] = homes, walk = travel, rules = requirements, retryId?: string) => {
     if (calculating || !workplace || selectedHomes.length < 2 || selectedHomes.length > 20) return;
+    if (selectedHomes !== homes || retryId) setBaseline(null);
     setHomes(selectedHomes);
     setProgress("准备规划路线…");
     setGroup(null);
@@ -295,6 +313,8 @@ export function App() {
   const applyScenario = (scenario: "commute" | "pair" | "amenities") => {
     setPendingNames([]);
     setShortlist(undefined);
+    setBaseline(null);
+    setPairSort(false);
     setActiveScenario(scenario);
     setPhrase("");
     setEditor(null);
@@ -347,6 +367,7 @@ export function App() {
   }, [calculating, currentEvaluationKey, evidence, homeIdsKey, requirements]);
 
   const updateRequirement = (category: Category, update: Partial<Pick<Requirement, "required" | "maxValue" | "metric">>) => {
+    setBaseline(null);
     setGroup(null);
     setRequirements(current => current.map(item => item.category === category ? { ...item, ...update } : item));
   };
@@ -397,8 +418,14 @@ export function App() {
   }, [comparison, comparisonPending, pendingNames]);
   const scores = useScores(homes, sessions, comparison, comparison ? scoreRequests : [], weight, comparison ? shortlist : undefined);
   const unscored = active?.items.filter(item => scores.get(item.homeId)?.idle) ?? [];
+  const pairActive = pairSort && pairState.ids.length > 0 && !!pairMap && !pairState.busy;
+  const sorted = ordered(ranked, scores, order);
+  const leaders = pairActive ? pairState.ids.flatMap(id => sorted.filter(item => item.homeId === id)) : sorted;
+  const values = measurements(leaders, scores);
   const visible = comparison && active?.items.length ? {
-    ...comparison, homes: ordered(active.items, scores, order),
+    ...comparison, homes: pairActive && active.items === ranked
+      ? [...leaders, ...sorted.filter(item => !values.has(item.homeId))]
+      : ordered(active.items, scores, order),
     evidence: comparison.evidence.filter(item => active.items.some(home => home.homeId === item.homeId)),
   } : null;
   const current = visible?.homes.find(home => home.homeId === mapSelection.home) ?? visible?.homes[0];
@@ -416,6 +443,7 @@ export function App() {
     setMapSelection(prev => prev.home === home && prev.category === category && !prev.selectedRouteId
       ? prev : { ...prev, home, category, selectedRouteId: null });
   const removeRule = (category: Category) => {
+    setBaseline(null);
     if (category === "commute") updateRequirement("commute", { required: false });
     else {
       if (mapSelection.category === category) focus("all", "commute");
@@ -437,6 +465,93 @@ export function App() {
       [{ ...INITIAL_REQUIREMENTS[0], required: commute.required }] : [], walk);
   };
 
+  const failures = homes.flatMap(home => {
+    const session = sessions.get(homeKey(home));
+    if (!session) return [];
+    const types = [...session.results.values()].filter(r => r.failed).map(r => r.type);
+    return types.length ? [{home, session, types}] : [];
+  });
+  let done = 0, pending = 0;
+  for (const home of homes) {
+    const session = sessions.get(homeKey(home));
+    const requested = scoreRequests.includes(home.id) ? categories : categories.filter(type =>
+      shortlist?.ids.includes(home.id) && shortlist.names.includes(type.name));
+    const queue = new Set([...(session?.loadingDetails ? serviceTypes : requested), ...(session?.pending.keys() ?? [])]);
+    pending += [...queue].filter(type => !session?.results.has(type)).length;
+    done += [...(session?.results.values() ?? [])].filter(item => !item.failed).length;
+  }
+  const [retrying, setRetrying] = useState(false);
+  const retryController = useRef<AbortController | null>(null);
+  useEffect(() => () => retryController.current?.abort(), [homeIdsKey, workplace]);
+  async function retryMissing() {
+    if (retrying) return;
+    setRetrying(true);
+    const controller = new AbortController();
+    retryController.current = controller;
+    try {
+      for (const {home, session, types} of failures) {
+        if (controller.signal.aborted || sessions.get(homeKey(home)) !== session) break;
+        types.forEach(type => session.results.delete(type));
+        await nearbyServices(home, session, controller.signal,
+          () => refreshServices(n => n + 1), types);
+      }
+    } finally { retryController.current = null; setRetrying(false); }
+  }
+  const trace = (workplace || advisor.busy || advisor.message) && <Trace mobile={!!inset}
+    parsing={advisor.busy} rejected={!!advisor.message} constraints={requirements.length}
+    planning={calculating && !evidence} progress={progress} evaluating={comparisonPending}
+    error={!!error} ready={!!comparison} eligible={values.size}
+    routes={[...(evidence ?? []), ...(pairMap?.routes.filter(r => ranked.some(h => h.homeId === r.homeId)) ?? [])]}
+    pairBusy={pairState.busy} pairError={pairState.error}
+    poi={{done, pending: pending + Number(retrying && !pending), failed: failures.reduce((n,f) => n + f.types.length, 0)}}
+    retry={() => void retryMissing()} />;
+  function undo() {
+    if (!baseline || calculating || evaluating) return;
+    lastEvaluatedKey.current = evaluationKey(homeIds, baseline.requirements);
+    setTravel(baseline.travel);
+    setWeight(baseline.weight);
+    setOrder(baseline.order);
+    setPairSort(baseline.pair);
+    setRequirements(baseline.requirements);
+    setEvidence(baseline.evidence);
+    setComparison(baseline.comparison);
+    setMapSelection(baseline.selection);
+    setGroup(baseline.group);
+    setTrip(null);
+    setError(null);
+    setBaseline(null);
+  }
+  function simulate(intent: Intent, label: string) {
+    if (!comparison || !evidence || comparisonPending) return;
+    if (intent === "pair" && !pairState.ids.length) {
+      setPairExpanded(true);
+      if (inset) setSnap("full");
+      requestAnimationFrame(() => document.getElementById("pair-planner")?.scrollIntoView({block:"center"}));
+      return;
+    }
+    setBaseline({label, values, comparison, evidence, travel, weight, order, requirements,
+      selection: mapSelection, group, pair: pairActive});
+    setGroup(null);
+    setTrip(null);
+    setView("列表");
+    setPairSort(intent === "pair");
+    if (intent === "travel") {
+      changeMode(travel === "riding" ? "walking" : "riding");
+    } else {
+      setOrder("综合评分");
+      if (intent === "weight") setWeight(weight > 30 ? 30 : 75);
+      focus(intent === "pair" ? pairState.ids[0] : "all", "commute");
+    }
+  }
+
+  function openRequest(example?: string) {
+    if (example) {
+      advisor.clear();
+      setPhrase(example);
+    }
+    setEditor("phrase");
+    requestAnimationFrame(() => document.getElementById("query-phrase")?.focus({ preventScroll: true }));
+  }
   return (
     <div className={"app-shell" + (picks.length ? " has-picks" : "")}>
       <header className="site-header">
@@ -481,8 +596,8 @@ export function App() {
                         <option value={requirements[0].maxValue / 60}>{requirements[0].maxValue / 60}分</option>}
                       {[15,30,45,60].map(minutes => <option key={minutes} value={minutes}>≤{minutes}分</option>)}
                     </select>
-                    <button className="mobile-control" aria-expanded={editor === "weight"}
-                      onClick={() => setEditor(editor === "weight" ? null : "weight")}>权重 {weight}%</button>
+                    <button className="mobile-control weight-summary" aria-expanded={editor === "weight"}
+                      onClick={() => setEditor(editor === "weight" ? null : "weight")}>权重：通勤 {weight}% <i className="weight-pipe" aria-hidden="true">|</i> <span>配套 {100 - weight}%</span></button>
                   </>}
                   <div className="travel-controls">
                     <div className="workbench-mode" role="group" aria-label="通勤方式">
@@ -498,13 +613,13 @@ export function App() {
                   </div>
                   <div className="weight-controls">
                     <label className="workbench-weight" data-open={editor === "weight"}>通勤 {weight}% <input type="range" min="10" max="90" step="5"
-                      value={weight} aria-label="通勤评分权重" onChange={event => setWeight(Number(event.currentTarget.value))} /> 配套 {100-weight}%</label>
+                      value={weight} aria-label="通勤评分权重" onChange={event => { setPairSort(false); setWeight(Number(event.currentTarget.value)); }} /> 配套 {100-weight}%</label>
                     <button className="filter-entry" aria-expanded={editor === "filters"} onClick={() => setEditor(editor === "filters" ? null : "filters")}>{editor === "filters" ? "收起筛选" : "修改筛选"}</button>
                   </div>
                 </div>
                 <div className="workbench-actions">
                   <div>
-                    <button className="ai-entry" aria-expanded={editor === "phrase"} onClick={() => setEditor(editor === "phrase" ? null : "phrase")}><span aria-hidden="true">✦ </span>AI 智能选房<span className="accessible-hint"> · 一句话设置条件</span></button>
+                    <button className="ai-entry" aria-expanded={editor === "phrase"} onClick={() => setEditor(editor === "phrase" ? null : "phrase")}><span aria-hidden="true">✦ </span>{inset ? "AI 选房" : "AI 智能选房"}<span className="accessible-hint"> · 一句话设置条件</span></button>
                   </div>
 
                 </div>
@@ -639,12 +754,13 @@ export function App() {
               </div>}
             </MapWorkspace>
             <Drawer snap={snap} onSnap={next => { setRoutePreview(false); setSnap(next); }} onInset={setInset} count={comparison?.homes.length ?? 0}>
+              {!!inset && trace}
               <div ref={setPanel} className="candidate-slot" />
                   {workplace && <div hidden={!comparison || comparisonPending} className="decision-tools" aria-label="决策工具">
                     <details id="pair-planner" className="quick-input decision" open={pairExpanded} onToggle={event => setPairExpanded(event.currentTarget.open)}>
                       <summary>双人通勤</summary>
                       <PairPlanner key={workplace?.id} homes={homes.filter(h => ranked.some(r => r.homeId === h.id))}
-                        first={comparison?.evidence ?? []} onSummary={setPairSummary} onMapRoutes={syncPairMap} />
+                        first={comparison?.evidence ?? []} onRanking={updatePairRanking} onSummary={setPairSummary} onMapRoutes={syncPairMap} />
                     </details>
                     <PlanHistory plan={{rules: requirements, mode: travel, weight}} describe={describe} restore={p => {
                       advisor.clear(true);
@@ -655,12 +771,24 @@ export function App() {
               {!workplace && <div className="start-panel">
                 <span>通勤选房</span>
                 <h2>从工作地出发，<br />找到合适的家。</h2>
-                <p>比较真实路线、周边配套和两个人的通勤时间。</p>
-                <button onClick={() => { setEditor("phrase"); requestAnimationFrame(() => document.getElementById("query-phrase")?.focus()); }}>✦ 描述我的选房需求</button>
+                <p>{inset ? <><span className="hero-sparkle" aria-hidden="true">✦</span>空间智能 Agent 深度推演 · 真实路网通勤 × 周边配套多维对比</> : "比较真实路线、周边配套和两个人的通勤时间。"}</p>
+                <div className="start-action">
+                  <button onClick={() => openRequest()}><span className="cta-sparkle" aria-hidden="true">✦</span>描述我的选房需求</button>
+                  {!!inset && advisor.ready && <span className="model-ready" role="status"><i aria-hidden="true">✓</i>智能大模型已就绪</span>}
+                </div>
               </div>}
+            {!!inset && !workplace && <button className="request-example" onClick={() => openRequest(exampleRequest)}>
+              <span aria-hidden="true">✦</span><span>试着说：“{exampleRequest}”</span>
+            </button>}
+            {!inset && trace}
+            {comparison && !comparisonPending && view === "列表" && <Conclusion items={leaders} values={values}
+              order={order} weight={weight} mode={travel} partner={pairMap?.routes} pair={pairActive} paired={!!pairState.ids.length}
+              previous={baseline} run={simulate} undo={undo} />}
+            {baseline && error && <button disabled={calculating || evaluating} onClick={undo}>撤回推演</button>}
             <div className="result-toolbar">
             {visible && <div className="result-tools">
-              <label>排序 <select aria-label="小区排序" value={order} onChange={e => setOrder(e.target.value as Order)}>
+              <label>排序 <select aria-label="小区排序" value={pairActive ? "双人折中" : order} onChange={e => { setPairSort(false); setOrder(e.target.value as Order); }}>
+                {pairActive && <option disabled>双人折中</option>}
                 {["综合评分", "通勤最短", "配套最全"].map(label => <option key={label}>{label}</option>)}
               </select></label>
               {view === "地图" && <button className="mobile-return" onClick={() => { setTrip(null); setView("列表"); }}>返回候选列表</button>}
@@ -712,6 +840,7 @@ export function App() {
               {[1, 2, 3].map(item => <div key={item} aria-hidden="true"><i /><i /><i /></div>)}
             </div>}
             {view === "列表" && visible && <ResultList items={visible.homes} selectedHome={mapSelection.home} scores={scores} mode={travel}
+              badge={id => baseline && !comparisonPending && <Delta before={baseline.values.get(id)} after={values.get(id)} />}
               lookup={id => requestScores([id])}
               details={id => {
                 showMap(id, false);

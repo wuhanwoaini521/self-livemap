@@ -46,6 +46,7 @@ export interface MapScene {
   markers: MapSceneMarker[];
   routes: MapRoute[];
   routeOptions: MapRoute[];
+  links: { origin: LocationRef; destination: LocationRef; label: string }[];
   ranges: { center: LocationRef; radiusM: number; kind: "distance-circle" }[];
   requirement: Requirement;
   selectedRoute: MapRoute | null;
@@ -98,7 +99,7 @@ export function buildMapScene(
   const centers = workplace ? [workplace] : [...markers.values()]
     .filter(marker => marker.kind === "home").map(marker => marker.location);
   return {
-    markers: [...markers.values()],
+    links: [], markers: [...markers.values()],
     routes: selection.routesVisible ? routes : [],
     routeOptions: routes.filter(route => route.selected),
     ranges: selection.rangeVisible ? centers.map(center => ({
@@ -118,7 +119,7 @@ export function localScene(
     label: destination.label, color: "#17654f", lineStyle: "solid", selected: true, evidence: { source: "amap" },
   };
   return {
-    ...scene,
+    ...scene, links: [], ranges: [],
     markers: [
       { location: home, kind: "home", homeId: home.id, candidateIndex: null },
       { location: destination, kind: "destination", homeId: null, candidateIndex: null },

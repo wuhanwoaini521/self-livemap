@@ -342,6 +342,7 @@ async function searchService(sdk: AMapSdk, home: LocationRef, type: ServiceType)
 }
 
 export class NeighborhoodSession {
+  loadingDetails = false;
   readonly results = new Map<ServiceType, ServiceResult>();
   // Keep raw query completion separate from the shared, deduplicated display categories.
   get services() {

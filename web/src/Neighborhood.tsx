@@ -72,12 +72,21 @@ export function Neighborhood({ home, sessions, routes, trip, onTrip, onResults }
     if (!requested) return;
     if (session.results.size === serviceTypes.length) return;
     const controller = new AbortController();
+    session.loadingDetails = true;
+    onResults();
     const timer = window.setTimeout(() => {
-      void nearbyServices(home, session, controller.signal, onResults);
+      void nearbyServices(home, session, controller.signal, onResults).finally(() => {
+        if (!controller.signal.aborted) {
+          session.loadingDetails = false;
+          onResults();
+        }
+      });
     }, 350);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
+      session.loadingDetails = false;
+      onResults();
     };
   }, [key, sessions, session, retry, requested]);
 
@@ -188,7 +197,7 @@ export function Neighborhood({ home, sessions, routes, trip, onTrip, onResults }
         <span>{distanceLabel(item)}<small>{item.walk && item.distance != null ? `直线 ${item.distance} 米` : "看步行路线 ›"}</small></span>
       </button>)}
     </div>}
-    {failed.length > 0 && <p>{failed.map(item => item.type.name).join("、")}查询失败。
+    {failed.length > 0 && <p>{failed.map(item => item.type.name).join("、")}暂时没有返回结果。
       <button disabled={pending} onClick={() => {
         failed.forEach(item => session.results.delete(item.type));
         setRetry(value => value + 1);

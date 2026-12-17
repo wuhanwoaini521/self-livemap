@@ -48,18 +48,24 @@ await page.addInitScript(() => {
         }
       }
       setFitView(overlays, immediate, avoid) { window.lastFit = avoid;
+        window.circles = overlays.filter(item => item.circle).map(item => item.circle);
         window.fittedLabels = overlays.filter(item => item instanceof Marker).map(item => item.options.title); }
     },
-    Scale: Empty, ToolBar: Empty, Marker, Circle: Empty, Polyline, LngLat: Point,
+    Scale: Empty, ToolBar: Empty, Marker, Circle: class { constructor(options) { this.circle = options; } }, Polyline, LngLat: Point,
     PlaceSearch: class {
-      search(name, done) { done("complete", { pois: [poi(name, name === "新工作地" ? 11 : 10)] }); }
+      search(name, done) { done("complete", { pois: [poi(name, name === "新工作地" ? 11 : name === "合成创意园" ? 10.005 : 10)] }); }
       searchNearBy(name, point, radius, done) {
         if (radius === 1000) window.amenityCalls++;
+        if (point.lng === 1 && name === "菜市场") return done("no_data", {});
+        if (window.failOnce && name === "公园") {
+          window.failOnce = false;
+          return done("error", {});
+        }
         if (radius === 1000 && point.lng === 4 && ["菜市场", "超市"].includes(name)) {
           return done("complete", { pois: name === "超市" ? [] : [poi("农鲜生超市", 69)] });
         }
         const pois = name === "小区"
-          ? Array.from({ length: 8 }, (_, i) => poi("合成小区" + (i + 1), i + 1))
+          ? Array.from({ length: 8 }, (_, i) => poi("合成小区" + (i + 1), i + 1 + (point.lng === 11 ? 0.25 : 0)))
           : [poi(name, 12)];
         done("complete", { pois });
       }
@@ -94,13 +100,27 @@ try {
   assert.equal(await page.locator(".example-result,.welcome-story").count(), 0);
   await page.getByPlaceholder("输入公司、园区或地铁站").waitFor();
   await page.locator(".map-workspace .map-stage").waitFor();
-  for (const width of [320, 390, 756, 1280]) {
+  for (const width of [320, 360, 390, 430, 756, 1280]) {
     await page.setViewportSize({ width, height: 820 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     if (width < 900) {
       await page.waitForTimeout(300);
       const sheet = await page.locator(".decision-sheet").boundingBox();
       assert.ok(sheet.height < 300, "start sheet should fit its content");
+      await page.locator(".map-invitation").waitFor();
+      const badge = await page.locator(".network-ready").boundingBox();
+      assert.ok(badge && badge.y + badge.height < sheet.y);
+      assert.equal(await page.locator(".model-ready").count(), 1);
+      assert.ok(await page.locator(".scenario-row").evaluate(node => node.offsetHeight < 40));
+      assert.ok(await page.locator(".weight-summary").evaluate(node =>
+        node.textContent.includes("通勤 60% | 配套 40%") && node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight));
+      if (width === 390) {
+        await page.locator(".request-example").click();
+        assert.equal(await page.getByLabel("一句话设置条件").inputValue(), "我在大连海事大学上班，步行不超过20分钟，周边要方便买菜");
+        await btn("AI 理解需求").waitFor();
+        assert.equal(aiRequests.length, 0);
+        await btn("取消").click();
+      }
       const row = page.locator(".workbench-control-row");
       assert.ok(await row.evaluate(node => node.scrollWidth <= node.clientWidth &&
         [...node.querySelectorAll(".mobile-control,.filter-entry")].every(el => el.getBoundingClientRect().width > 0)));
@@ -135,6 +155,14 @@ try {
   assert.equal(await weight.inputValue(), "55");
   assert.match(await page.locator(".workbench-weight").innerText(), /55%/);
   await page.getByLabel("小区排序").selectOption("配套最全");
+  await page.locator(".agent-trace li[data-phase=done]").nth(3).waitFor();
+  await page.locator(".agent-chips").getByText("重生活配套").click();
+  assert.equal(await weight.inputValue(), "30");
+  await page.locator(".agent-baseline .agent-deltas").filter({hasText:"排名 ↑"}).waitFor();
+  await btn("撤回推演").click();
+  assert.equal(await weight.inputValue(), "55");
+  assert.equal(await page.getByLabel("小区排序").inputValue(), "配套最全");
+  await page.waitForFunction(() => window.polylineOptions.some(line => line.strokeDasharray?.[0] === 2));
   const selectedCard = page.locator(".result-card").first();
   const name = await selectedCard.locator("h3").innerText();
   const hoveredCard = page.locator(".result-card").nth(1);
@@ -150,12 +178,14 @@ try {
   assert.equal(await page.locator(".result-card").count(), 4);
   assert.match(await page.locator("#map-heading").innerText(), new RegExp(name));
   assert.equal(await page.locator(".result-card[data-map-selected=true]").count(), 1);
+  await page.locator(".decision-scroll").evaluate(node => node.scrollTop = 0);
   await page.screenshot({ path: "artifacts/fixtures/workbench-mock.png" });
 
   for (const width of [900, 320, 390]) {
     await page.setViewportSize({ width, height: 820 });
     await page.waitForTimeout(350);
     if (width < 900) {
+      assert.equal(await page.locator(".map-invitation,.network-ready,.request-example").count(), 0);
       assert.equal(await page.locator(".view-switch").isVisible(), false);
       const pins = page.locator(".time-pin");
       assert.equal(await pins.filter({hasText:"★"}).count(), 1);
@@ -224,6 +254,11 @@ try {
   await page.getByText(/双方符合/).first().waitFor();
   await page.getByText(/均衡度/).first().waitFor();
   await page.locator(".pair-route-key").waitFor();
+  await page.waitForFunction(() => window.circles.length === 2 &&
+    window.circles[0].fillColor !== window.circles[1].fillColor);
+  await page.locator(".agent-chips").getByText("双人折中", {exact:true}).click();
+  await page.locator(".agent-conclusion strong").filter({hasText:"双人折中"}).waitFor();
+  await btn("撤回推演").click();
 
   await page.getByLabel("通勤方式").getByRole("button", { name: "公交", exact: true }).click();
   await ready("已分析 5 个小区");
@@ -232,16 +267,40 @@ try {
   await page.locator(".commute-data").filter({ hasText: "骑行通勤 4分钟" }).first().waitFor();
   assert.equal(await page.evaluate(() => window.amenityCalls), 16);
   await page.setViewportSize({ width: 320, height: 720 });
+  const summary = page.locator(".agent-trace > button").first();
+  await summary.click();
+  assert.equal(await page.locator(".agent-trace li").count(), 4);
+  await summary.click();
+  await page.locator(".agent-chips").getByText("改用步行").click();
+  await page.locator(".agent-baseline .agent-deltas").filter({hasText:"通勤"}).waitFor();
+  const calls = await page.evaluate(() => window.routeCalls);
+  await btn("撤回推演").click();
+  await page.locator(".commute-data").filter({hasText:"骑行通勤"}).first().waitFor();
+  assert.equal(await page.evaluate(() => window.routeCalls), calls);
+  assert.equal(await page.evaluate(() => window.amenityCalls), 16);
+  await page.evaluate(() => window.failOnce = true);
   await btn("更换工作地").click();
+  await page.getByRole("group", {name:"最近搜索"}).waitFor();
+  await btn("清空最近搜索").click();
+  assert.equal(await page.evaluate(() => localStorage.getItem("livemap.recentQueries")), null);
+  await page.getByRole("group", {name:"示例地点"}).waitFor();
   await page.getByPlaceholder("输入公司、园区或地铁站").fill("新工作地");
   await page.locator(".place-results button").first().click();
   await page.waitForFunction(() => window.fittedLabels.includes("新工作地") &&
     !window.fittedLabels.includes("上海张江高科") && window.fittedLabels.length > 1);
+  await btn(/补查暂缺配套/).click();
+  await page.waitForFunction(() => window.amenityCalls === 25 && !document.querySelector(".poi-retry"));
   await page.locator(".result-card .score-details summary").first().click();
   const expanded = page.locator(".result-card:has(details[open])").first();
   await expanded.locator("h3").evaluate(node => { node.textContent = "较长的小区名称用于核对展开后的操作区域"; });
   assert.ok(await expanded.evaluate(node => node.scrollWidth <= node.clientWidth &&
     node.querySelector("footer").getBoundingClientRect().top >= node.querySelector("details").getBoundingClientRect().bottom));
+  await page.route("**/api/v1/ai/status", route => route.fulfill({json:{enabled:false}}));
+  await page.reload();
+  await page.locator(".request-example").click();
+  await page.getByLabel("一句话设置条件").waitFor();
+  assert.equal(await page.locator(".model-ready").count(), 0);
+  assert.equal(await btn("AI 理解需求").count(), 0);
   assert.deepEqual(errors, []);
   console.log("Spatial workbench browser flow passed");
 } finally {

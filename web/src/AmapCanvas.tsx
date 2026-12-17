@@ -84,25 +84,32 @@ function createMarker(sdk: AMapSdk, marker: MapSceneMarker, coordinate: AMapCoor
 
 // Shift only the label. The marker anchor and route geometry stay at the POI.
 function separateLabels(host: HTMLElement, inset: number) {
-  const pins = [...host.querySelectorAll<HTMLElement>(".time-pin")];
+  const pins = [...host.querySelectorAll<HTMLElement>(".time-pin, .service-pin")];
+  for (const pin of pins) pin.style.visibility = "";
   pins.forEach(pin => pin.style.removeProperty("translate"));
   const bounds = host.getBoundingClientRect();
   const placed = [...host.querySelectorAll(".amap-location-pin-destination")].map(node => node.getBoundingClientRect());
   const candidates = pins.map(pin => ({
     pin, box: pin.getBoundingClientRect(), name: pin.querySelector(".pin-name")?.getBoundingClientRect(),
-  })).sort((a, b) => Number(!!b.name) - Number(!!a.name));
+  })).sort((a, b) => Number(!!b.name) - Number(!!a.name) ||
+    Number(a.pin.classList.contains("service-pin")) - Number(b.pin.classList.contains("service-pin")));
   for (const { pin, box, name } of candidates) {
     const stepY = box.height + 6;
     const stepX = box.width + 6;
     const offsets = [[0, 0], [0, -stepY], [0, stepY], [-stepX, 0], [stepX, 0],
       [-stepX, -stepY], [stepX, -stepY], [-stepX, stepY], [stepX, stepY], [0, -2 * stepY], [0, 2 * stepY]];
     const areas = name ? [box, name] : [box];
-    const [x, y] = offsets.find(([dx, dy]) => areas.every(area => {
+    const offset = offsets.find(([dx, dy]) => areas.every(area => {
       const left = area.left + dx, right = area.right + dx, top = area.top + dy, bottom = area.bottom + dy;
       return left >= bounds.left && right <= bounds.right && top >= bounds.top + 100 && bottom <= bounds.bottom - inset &&
         !placed.some(other => left < other.right + 3 && right > other.left - 3 &&
           top < other.bottom + 3 && bottom > other.top - 3);
-    })) ?? [0, 0];
+    }));
+    if (!offset && pin.classList.contains("service-pin")) {
+      pin.style.visibility = "hidden";
+      continue;
+    }
+    const [x, y] = offset ?? [0, 0];
     pin.style.translate = x + "px " + y + "px";
     pin.style.setProperty("--pin-offset", Math.hypot(x, y) + "px");
     pin.style.setProperty("--pin-angle", Math.atan2(-y, -x) + "rad");
@@ -144,11 +151,27 @@ function createOverlays(sdk: AMapSdk, scene: MapScene, pick: Props["onPick"]) {
     fitOverlays.push(overlay);
   }
 
+  for (const link of scene.links) {
+    const origin = mapCoordinate(link.origin);
+    const destination = mapCoordinate(link.destination);
+    if (!origin || !destination) continue;
+    overlays.push(new sdk.Polyline({
+      path: [origin, destination], strokeStyle: "dashed", strokeDasharray: [2, 5],
+      strokeWeight: 2, strokeOpacity: .8, strokeColor: "#98712e", zIndex: 55,
+    }));
+    const content = document.createElement("span");
+    content.className = "service-pin";
+    content.textContent = link.label;
+    content.title = link.destination.label;
+    overlays.push(new sdk.Marker({position: destination, content, anchor: "center", zIndex: 65}));
+  }
   for (const range of scene.ranges) {
     const coordinate = mapCoordinate(range.center);
     if (!coordinate) continue;
     const candidateIndex = scene.markers.find(marker => marker.kind === "home" && marker.location.id === range.center.id)?.candidateIndex ?? 0;
-    const color = CANDIDATE_COLORS[candidateIndex % CANDIDATE_COLORS.length];
+    const paired = scene.ranges.length === 2;
+    const color = paired ? (range === scene.ranges[0] ? "#17654f" : "#46798a")
+      : CANDIDATE_COLORS[candidateIndex % CANDIDATE_COLORS.length];
     const circle = new sdk.Circle({
       center: coordinate,
       radius: range.radiusM,
@@ -156,7 +179,7 @@ function createOverlays(sdk: AMapSdk, scene: MapScene, pick: Props["onPick"]) {
       strokeWeight: 1,
       strokeOpacity: 0.55,
       fillColor: color,
-      fillOpacity: 0.08,
+      fillOpacity: paired ? .19 : .08,
       zIndex: 20,
     });
     overlays.push(circle);
@@ -263,7 +286,8 @@ export function AmapCanvas({ scene, inset, onStatusChange, onPick }: Props) {
 
         map = new sdk.Map(host, {
           viewMode: "2D",
-          zoom: 11,
+          center: [116.405, 39.904],
+          zoom: 11.55,
           mapStyle: "amap://styles/whitesmoke",
           resizeEnable: true,
           dragEnable: true,
@@ -314,7 +338,6 @@ export function AmapCanvas({ scene, inset, onStatusChange, onPick }: Props) {
     }
     lastHome.current = scene.markers.find(marker => marker.active)?.homeId ?? null;
     fittedScene.current = fitKey;
-    if (!inset) return;
     let frame = 0;
     const arrange = () => {
       cancelAnimationFrame(frame);

@@ -5,7 +5,7 @@ import { places, travelLabels, type TravelMode, type Evidence, type ComparisonRe
 import "./results.css";
 import { candidateLabel } from "./mapScene";
 
-const categories = serviceTypes.filter(type => Object.values(places).includes(type.name));
+export const categories = serviceTypes.filter(type => Object.values(places).includes(type.name));
 export type Order = "综合评分" | "通勤最短" | "配套最全";
 
 export function verifiedRoute(route: Evidence | undefined) {
@@ -50,10 +50,10 @@ export function useScores(homes: LocationRef[], sessions: Map<string, Neighborho
       const result = services?.get(type);
       const nearest = result?.results[0];
       const meters = nearest?.distance ?? null;
-      return { label: type.name, name: nearest?.location.label, meters,
+      return { label: type.name, name: nearest?.location.label, point: nearest?.location, meters,
         missing: !result || result.failed || (!!nearest && meters == null),
         text: !result ? (idle && !(shortlist?.ids.includes(home.homeId) && shortlist.names.includes(type.name)) ? "未查询" : "查询中…")
-          : result.failed ? "查询失败" : !nearest ? "未搜到" : meters == null ? "待核实" : meters + " m" };
+          : result.failed ? "暂缺 · 可重试" : !nearest ? "未搜到" : meters == null ? "待核实" : meters + " m" };
     });
     const pending = categories.some(type => !session?.results.has(type));
     const count = pending || amenities.some(item => item.missing) ? null :
@@ -85,7 +85,8 @@ export function duration(seconds: number | null) {
   return Math.floor(seconds / 60) + "分" + (seconds % 60 ? String(seconds % 60).padStart(2, "0") + "秒" : "钟");
 }
 
-export function ResultList({ items, scores, mode, picks, toggle, showMap, comparison, rules, lookup, details, selectedHome }: {
+export function ResultList({ items, scores, mode, picks, toggle, showMap, comparison, rules, lookup, details, selectedHome, badge }: {
+  badge: (id: string) => React.ReactNode;
   selectedHome: string;
   details: (id: string) => void;
   lookup: (id: string) => void;
@@ -114,6 +115,7 @@ export function ResultList({ items, scores, mode, picks, toggle, showMap, compar
           </div>
         </details>}
       </div>
+      {badge(home.homeId)}
       <p className="commute-data">{travelLabels[mode]}通勤 <strong>{duration(s.seconds)}</strong> · {s.meters == null ? "距离待核实" : s.meters + " 米"}</p>
       {!!issues.length && <p className="issues">{[...new Set(issues.flatMap(v => {
         const rule = rules.find(r => r.id === v.requirementId);

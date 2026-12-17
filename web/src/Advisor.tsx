@@ -15,6 +15,7 @@ type Proposal = {
 
 export function useAdvisor() {
   const [enabled, setEnabled] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [proposal, setProposal] = useState<Proposal | null>(null);
@@ -25,7 +26,7 @@ export function useAdvisor() {
   useEffect(() => {
     const controller = new AbortController();
     fetch("/api/v1/ai/status", { signal: controller.signal })
-      .then(response => response.json()).then(data => setEnabled(data.enabled === true)).catch(() => {});
+      .then(async response => { if (response.ok) setEnabled((await response.json()).enabled === true); }).catch(() => {});
     return () => { controller.abort(); request.current?.abort(); };
   }, []);
 
@@ -54,6 +55,7 @@ export function useAdvisor() {
       });
       if (controller.signal.aborted) return;
       if (!response.ok) {
+        setUnavailable(true);
         setMessage(response.status === 429 ? "请求繁忙或额度不足，请稍后再试。" :
           response.status === 400 ? "模型请求被拒绝，请检查 AI_MODEL 是否在当前服务的模型清单内。" :
           [401, 403].includes(response.status) ? "模型鉴权失败，请检查后端密钥和访问权限。" :
@@ -61,9 +63,9 @@ export function useAdvisor() {
         return;
       }
       const answer: Proposal = await response.json();
-      if (!controller.signal.aborted) setProposal(answer);
+      if (!controller.signal.aborted) { setUnavailable(false); setProposal(answer); }
     } catch {
-      if (!controller.signal.aborted) setMessage("AI 暂时无法连接，可继续使用本地识别。");
+      if (!controller.signal.aborted) { setUnavailable(true); setMessage("AI 暂时无法连接，可继续使用本地识别。"); }
     } finally {
       if (!controller.signal.aborted) setBusy(false);
     }
@@ -77,7 +79,7 @@ export function useAdvisor() {
   const walk = proposal?.mode ?? undefined;
   const proposed = proposal?.preferences ?? [];
   const unsupported = proposal?.unsupported && !proposal.workplace && !proposed.length && !rules.length && walk === undefined && proposal.focus === (focus ?? "score");
-  return { enabled, busy, message, clear, ask, proposal, focus, rules, walk, unsupported, preferences, proposed,
+  return { enabled, ready: enabled && !unavailable && !busy, busy, message, clear, ask, proposal, focus, rules, walk, unsupported, preferences, proposed,
     priority: proposal && priorities[proposal.focus],
     confirm() {
       if (proposal) {

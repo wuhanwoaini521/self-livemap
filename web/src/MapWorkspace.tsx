@@ -20,7 +20,7 @@ interface Props {
   onChange: (update: Partial<MapSelection>) => void;
   heading: string;
   mode: TravelMode;
-  scores: Map<string, {total: number | null}>;
+  scores: Map<string, {total: number | null; amenities: {label: string; point?: LocationRef; meters: number | null}[]}>;
   inset: number;
   busy: boolean;
   selectedHomes: LocationRef[];
@@ -38,9 +38,20 @@ export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, re
       if (pairDestination && !base.markers.some(marker => marker.location.id === pairDestination.id)) {
         base.markers.push({ location: pairDestination, kind: "destination", homeId: null, candidateIndex: null });
       }
+      if (pairDestination && selection.rangeVisible && workplace && pairDestination.id !== workplace.id) {
+        base.ranges.push({ center: pairDestination, radiusM: selection.radiusM, kind: "distance-circle" });
+      }
       for (const marker of base.markers) {
         if (marker.homeId) {
-          marker.score = scores.get(marker.homeId)?.total;
+          const score = scores.get(marker.homeId);
+          marker.score = score?.total;
+          if (selection.routesVisible && selection.category === "commute" && marker.homeId === selection.home) {
+            for (const item of score?.amenities ?? []) {
+              if (item.point && item.meters != null && item.meters <= 1000 && ["地铁站","超市","公园"].includes(item.label)) {
+                base.links.push({ origin: marker.location, destination: item.point, label: item.label });
+              }
+            }
+          }
           marker.partner = pairRoutes.find(r => r.homeId === marker.homeId)?.durationSec;
         } else if (pairDestination) {
           if (marker.location.id === pairDestination.id) marker.tag = "乙";
@@ -64,9 +75,12 @@ export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, re
     <section className="map-workspace" id="map-title" aria-label={heading}>
       <div className="map-toolbar">
         <div className="map-toolbar-leading">
+          {!!inset && !workplace && mapStatus === "ready" && <div className="map-invitation">
+            <i aria-hidden="true" />请输入或选择工作地开始日常通勤对比
+          </div>}
           <div className="map-title-group">
             <h2 id="map-heading">{trip ? trip.home.label + " → " + trip.destination.label : heading}</h2>
-            {pairRoutes.length > 0 && <small className="pair-route-key">虚线表示第二人路线</small>}
+            {pairRoutes.length > 0 && <small className="pair-route-key">长虚线表示第二人路线</small>}
           </div>
           {comparison && <div className="map-tabs" role="group" aria-label="出行场景">
             {requirements.map(({ category }) => <button key={category} type="button" aria-pressed={!trip && selection.category === category} onClick={() => onChange({ category, selectedRouteId: null })}>{category === "commute" ? travelLabels[mode] + "上班" : places[category] + "步行"}</button>)}
@@ -103,9 +117,16 @@ export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, re
             })}
             {selection.rangeVisible && <small>工作地直线半径 {selection.radiusM} 米 · 未计绕行</small>}
           </div>}
+          {(scene.ranges.length === 2 || scene.links.length > 0) && <div className="spatial-key">
+            {scene.ranges.length === 2 && <span><i />甲 <i />乙 · 深色交叠为步行估算共达区</span>}
+            {scene.links.length > 0 && <span>点线 · 配套直线（{scene.links.length}）</span>}
+          </div>}
           <span className="map-context-status" data-testid="map-provider-status" data-status={mapStatus}>{mapStatusLabel}</span>
         </div>
       </div>
+      {!!inset && !workplace && mapStatus === "ready" && <div className="network-ready" style={{bottom: inset + 12}}>
+        <span aria-hidden="true">✦</span> 空间智能 · 真实通勤路网已接入
+      </div>}
       {children}
     </section>
   );
