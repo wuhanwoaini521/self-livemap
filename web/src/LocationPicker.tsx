@@ -396,7 +396,7 @@ export function LocationPicker({
     <aside className="filter-sidebar" aria-label="地点选择与生活半径筛选">
     <section className="location-picker" data-has-workplace={!!workplace} aria-label="工作地与筛选条件"
       data-search-status={sdk ? "ready" : unconfigured ? "not-configured" : connectionError ? "error" : "loading"}>
-      {width > 1250 ? scenarios : !mobile &&
+      {workplace && (width > 1250 ? scenarios : !mobile &&
       <select className="compact-scenario" aria-label="快捷场景" value="" onChange={event => {
         const key = event.target.value;
         if (key === "commute" || key === "pair" || key === "amenities") runPreset(key, "上海张江高科");
@@ -405,7 +405,7 @@ export function LocationPicker({
         <option value="commute">单人通勤</option>
         <option value="pair">双人折中</option>
         <option value="amenities">生活配套优先</option>
-      </select>}
+      </select>)}
         {panel && (mobile || !workplace) && createPortal(<div className="quick-start-row">
           {mobile && scenarios}
           {!workplace && !picking && !workSearch.results.length && !workSearch.loading && <>

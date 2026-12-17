@@ -108,17 +108,34 @@ try {
   for (const width of [320, 360, 390, 430, 756, 1280]) {
     await page.setViewportSize({ width, height: 820 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    assert.equal(await page.locator(".location-picker").getAttribute("data-has-workplace"), "false");
+    assert.equal(await page.getByPlaceholder("输入公司、园区或地铁站").isVisible(), true);
+    assert.equal(await page.locator(".workbench-toolbar .ai-entry").isVisible(), true);
+    assert.deepEqual(await page.locator(".workbench-toolbar button:visible").evaluateAll(nodes =>
+      nodes.map(node => node.classList.contains("ai-entry"))), [true], "top bar should only show the AI entry");
+    assert.equal(await page.locator(".workbench-control-row").count(), 0);
+    assert.equal(await page.getByRole("button", { name: /权重/ }).count(), 0);
+    assert.equal(await page.getByLabel("通勤方式").count(), 0);
+    assert.equal(await page.getByLabel("通勤上限").count(), 0);
+    assert.equal(await page.getByRole("button", { name: /修改筛选/ }).count(), 0);
     if (width < 900) {
       await page.waitForTimeout(300);
       const sheet = await page.locator(".decision-sheet").boundingBox();
-      assert.ok(sheet.height < 300, "start sheet should fit its content");
+      assert.ok(await page.locator(".decision-sheet").evaluate(node => {
+        const scroll = node.querySelector(".decision-scroll");
+        return scroll.scrollHeight <= scroll.clientHeight + 1;
+      }), "start sheet should fit its content");
+      assert.ok(sheet.height < 500, "start sheet should stay compact");
       await page.locator(".map-invitation").waitFor();
       const badge = await page.locator(".network-ready").boundingBox();
       assert.ok(badge && badge.y + badge.height < sheet.y);
       assert.equal(await page.locator(".model-ready").count(), 1);
-      assert.ok(await page.locator(".scenario-row").evaluate(node => node.offsetHeight < 40));
-      assert.ok(await page.locator(".weight-summary").evaluate(node =>
-        node.textContent.includes("通勤 60% | 配套 40%") && node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight));
+      assert.ok(await page.locator(".quick-start-row .scenario-row").evaluate(node =>
+        node.scrollWidth <= node.clientWidth &&
+        [...node.querySelectorAll("button")].every(button => {
+          const box = button.getBoundingClientRect();
+          return box.width > 0 && box.left >= 0 && box.right <= innerWidth;
+        })));
       if (width === 390) {
         await page.locator(".request-example").click();
         assert.equal(await page.getByLabel("一句话设置条件").inputValue(), "我在大连海事大学上班，步行不超过20分钟，周边要方便买菜");
@@ -126,18 +143,13 @@ try {
         assert.equal(aiRequests.length, 0);
         await btn("取消").click();
       }
-      const row = page.locator(".workbench-control-row");
-      assert.ok(await row.evaluate(node => node.scrollWidth <= node.clientWidth &&
-        [...node.querySelectorAll(".mobile-control,.filter-entry")].every(el => el.getBoundingClientRect().width > 0)));
-      await row.getByRole("button", {name:/权重/}).click();
-      const box = await row.locator(".workbench-weight").boundingBox();
-      assert.ok(box && box.x >= 0 && box.x + box.width <= width);
-      await page.screenshot({ path: `artifacts/fixtures/weight-${width}.png` });
-      await row.getByRole("button", {name:/权重/}).click();
     }
     await page.screenshot({ path: `artifacts/fixtures/first-${width}.png` });
   }
 
+  await page.getByPlaceholder("输入公司、园区或地铁站").fill("上海张江高科");
+  await btn("搜索工作地").click();
+  await page.locator(".place-results button").first().click();
   await btn("单人通勤").click();
   await ready("已分析 5 个小区");
   await page.locator(".result-card").first().waitFor();
@@ -152,6 +164,30 @@ try {
   const manualStatusBox = await page.locator(".candidate-status-bar .manual-homes summary").boundingBox();
   assert.ok(continueButtonBox && manualStatusBox && Math.abs(continueButtonBox.y - manualStatusBox.y) <= 2,
     `recommendation action and manual home status should share one compact row: ${JSON.stringify({ continueButtonBox, manualStatusBox })}`);
+
+  for (const width of [320, 360, 390, 430, 756]) {
+    await page.setViewportSize({ width, height: 820 });
+    await page.waitForTimeout(300);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    assert.equal(await page.locator(".location-picker").getAttribute("data-has-workplace"), "true");
+    const row = page.locator(".workbench-control-row");
+    assert.equal(await row.isVisible(), true);
+    assert.equal(await page.getByRole("button", { name: /权重/ }).isVisible(), true);
+    assert.equal(await page.getByLabel("通勤方式").first().isVisible(), true);
+    assert.equal(await page.getByLabel("通勤上限").isVisible(), true);
+    assert.equal(await page.getByRole("button", { name: /修改筛选/ }).isVisible(), true);
+    assert.ok(await row.evaluate(node => node.scrollWidth <= node.clientWidth &&
+      [...node.querySelectorAll(".mobile-control,.filter-entry")].every(el => el.getBoundingClientRect().width > 0)));
+    assert.ok(await page.locator(".weight-summary").evaluate(node =>
+      node.textContent.includes("通勤 70% | 配套 30%") && node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight));
+    await row.getByRole("button", {name:/权重/}).click();
+    const box = await row.locator(".workbench-weight").boundingBox();
+    assert.ok(box && box.x >= 0 && box.x + box.width <= width);
+    await page.screenshot({ path: `artifacts/fixtures/weight-${width}.png` });
+    await row.getByRole("button", {name:/权重/}).click();
+  }
+  await page.setViewportSize({ width: 1280, height: 820 });
+  await page.waitForTimeout(300);
 
   const score = page.locator(".score-details summary b").first();
   const before = await score.innerText();

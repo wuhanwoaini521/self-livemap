@@ -1,6 +1,6 @@
 import { UiIcon } from "./UiIcon";
 import { places, travelLabels, type TravelMode } from "./types";
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AmapCanvas, type AMapStatus } from "./AmapCanvas";
 import type { ReactNode } from "react";
 import type { LocalTrip } from "./Neighborhood";
@@ -64,6 +64,36 @@ export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, re
     [comparison, pairRoutes, pairDestination, selection, requirements, selectedHomes, workplace, trip, scores],
   );
   const [mapStatus, setMapStatus] = useState<AMapStatus>("checking");
+  const workspaceRef = useRef<HTMLElement>(null);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const workspace = workspaceRef.current;
+    if (!workspace) return;
+    const sidebar = workspace.closest(".comparison-workspace")?.querySelector<HTMLElement>(".filter-sidebar");
+    const toolbar = toolbarRef.current;
+    const update = () => {
+      if (window.innerWidth >= 900) {
+        workspace.style.removeProperty("--topbar-offset");
+        workspace.style.removeProperty("--map-toolbar-height");
+        return;
+      }
+      if (sidebar) {
+        const offset = Math.max(0, Math.ceil(sidebar.getBoundingClientRect().bottom - workspace.getBoundingClientRect().top));
+        workspace.style.setProperty("--topbar-offset", `${offset}px`);
+      }
+      if (toolbar) workspace.style.setProperty("--map-toolbar-height", `${toolbar.offsetHeight}px`);
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    if (sidebar) observer.observe(sidebar);
+    if (toolbar) observer.observe(toolbar);
+    window.addEventListener("resize", update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", update);
+    };
+  }, []);
 
   const mapStatusLabel = mapStatus === "ready"
     ? "高德地图已连接"
@@ -73,8 +103,8 @@ export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, re
         ? "高德地图连接失败"
         : "高德地图待配置";
   return (
-    <section className="map-workspace" id="map-title" aria-label={heading}>
-      <div className="map-toolbar">
+    <section className="map-workspace" id="map-title" aria-label={heading} ref={workspaceRef}>
+      <div className="map-toolbar" ref={toolbarRef}>
         <div className="map-toolbar-leading">
           {!!inset && !workplace && mapStatus === "ready" && <div className="map-invitation">
             <UiIcon name="pin" />请输入或选择工作地开始日常通勤对比

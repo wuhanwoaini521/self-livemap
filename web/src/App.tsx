@@ -607,7 +607,7 @@ export function App() {
                 <button aria-label="更换工作地" disabled={calculating || evaluating} onClick={() => updateWorkplace(null)}>更换</button>
               </div>}
               <div className="workbench-toolbar">
-                <div className="workbench-control-row">
+                {workplace && <div className="workbench-control-row">
                   {inset > 0 && <>
                     <div className="mode-select"><UiIcon name={travel} /><UiIcon name="down" /><select className="mobile-control" aria-label="通勤方式" value={travel} disabled={calculating || evaluating}
                       onChange={e => changeMode(e.target.value as TravelMode)}>
@@ -641,7 +641,7 @@ export function App() {
                       value={weight} aria-label="通勤评分权重" onChange={event => { setPairSort(false); setWeight(Number(event.currentTarget.value)); }} /> 配套 {100-weight}%</label>
                     <button className="filter-entry" aria-expanded={editor === "filters"} onClick={() => setEditor(editor === "filters" ? null : "filters")}>{editor === "filters" ? "收起筛选" : "修改筛选"}<UiIcon name="filters" /></button>
                   </div>
-                </div>
+                </div>}
                 <div className="workbench-actions">
                   <div>
                     <button className="ai-entry" aria-expanded={editor === "phrase"} onClick={() => setEditor(editor === "phrase" ? null : "phrase")}><UiIcon name="spark" />{inset ? "AI 选房" : "AI 智能选房"}<span className="accessible-hint"> · 一句话设置条件</span></button>
