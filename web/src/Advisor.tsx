@@ -8,6 +8,7 @@ type Focus = keyof typeof priorities;
 type Proposal = {
   workplace?: string | null;
   preferences?: Facility[];
+  customPreferences?: string[];
   mode: TravelMode | null;
   focus: Focus;
   changes: { category: Category; unit: "minute" | "meter"; value: number; required: boolean }[];
@@ -22,6 +23,7 @@ export function useAdvisor() {
   const [proposal, setProposal] = useState<Proposal | null>(null);
   const [focus, setFocus] = useState<Focus | null>(null);
   const [preferences, setPreferences] = useState<Facility[]>([]);
+  const [customPreferences, setCustomPreferences] = useState<string[]>([]);
   const request = useRef<AbortController | null>(null);
   const session = useRef("");
   useEffect(() => {
@@ -36,7 +38,7 @@ export function useAdvisor() {
     setProposal(null);
     setBusy(false);
     setMessage("");
-    if (reset) { setFocus(null); setPreferences([]); session.current = ""; }
+    if (reset) { setFocus(null); setPreferences([]); setCustomPreferences([]); session.current = ""; }
   }
 
   async function ask(text: string, requirements: Requirement[], mode: TravelMode) {
@@ -80,13 +82,15 @@ export function useAdvisor() {
   })) ?? [];
   const walk = proposal?.mode ?? undefined;
   const proposed = proposal?.preferences ?? [];
-  const unsupported = proposal?.unsupported && !proposal.workplace && !proposed.length && !rules.length && walk === undefined && proposal.focus === (focus ?? "score");
-  return { enabled, ready: enabled && !unavailable && !busy, busy, message, clear, ask, proposal, focus, rules, walk, unsupported, preferences, proposed,
+  const proposedCustom = proposal?.customPreferences ?? [];
+  const unsupported = proposal?.unsupported && !proposal.workplace && !proposed.length && !proposedCustom.length && !rules.length && walk === undefined && proposal.focus === (focus ?? "score");
+  return { enabled, ready: enabled && !unavailable && !busy, busy, message, clear, ask, proposal, focus, rules, walk, unsupported, preferences, proposed, customPreferences, proposedCustom,
     priority: proposal && priorities[proposal.focus],
     confirm() {
       if (proposal) {
         setFocus(proposal.focus);
         if (proposed.length || proposal.focus !== focus) setPreferences(proposed);
+        setCustomPreferences(proposedCustom);
       }
       clear();
     } };

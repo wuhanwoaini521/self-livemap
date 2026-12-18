@@ -46,6 +46,16 @@ export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, re
         if (marker.homeId) {
           const score = scores.get(marker.homeId);
           marker.score = score?.total;
+          marker.partner = pairRoutes.find(r => r.homeId === marker.homeId)?.durationSec;
+          const routeLabel = selection.category === "commute"
+            ? `${travelLabels[mode]}通勤`
+            : `${places[selection.category]}步行`;
+          marker.details = [
+            marker.seconds == null ? `${routeLabel}时间待核实` : `${routeLabel}约 ${Math.ceil(marker.seconds / 60)} 分钟`,
+            ...(score?.total == null ? [] : [`综合评分 ${score.total} 分`]),
+            ...(score?.amenities ?? []).map(item => `${item.label}：${item.meters == null ? "待核实" : `直线 ${item.meters} 米`}`),
+            ...(marker.partner == null ? [] : [`另一工作地通勤约 ${Math.ceil(marker.partner / 60)} 分钟`]),
+          ];
           if (selection.routesVisible && selection.category === "commute" && marker.homeId === selection.home) {
             for (const item of score?.amenities ?? []) {
               if (item.point && item.meters != null && item.meters <= 1000 && ["地铁站","超市","公园"].includes(item.label)) {
@@ -53,10 +63,13 @@ export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, re
               }
             }
           }
-          marker.partner = pairRoutes.find(r => r.homeId === marker.homeId)?.durationSec;
-        } else if (pairDestination) {
-          if (marker.location.id === pairDestination.id) marker.tag = "乙";
-          if (marker.location.id === workplace?.id) marker.tag = marker.tag ? "甲乙" : "甲";
+        } else {
+          marker.tag ??= marker.location.id === workplace?.id ? "工作地" : "终点";
+          marker.details ??= [marker.location.id === workplace?.id ? "通勤目的地" : "路线目的地"];
+          if (pairDestination) {
+            if (marker.location.id === pairDestination.id) marker.tag = "乙";
+            if (marker.location.id === workplace?.id) marker.tag = marker.tag === "乙" ? "甲乙" : "甲";
+          }
         }
       }
       return trip ? localScene(base, trip.home, trip.destination, trip.walk?.routeGeometry ?? null, selection.routesVisible) : base;

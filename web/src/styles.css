@@ -777,7 +777,16 @@ button:disabled {
   font-size: 15px;
   font-weight: 760;
   line-height: 1;
+  padding: 0;
+  font-family: inherit;
+  cursor: pointer;
 }
+.amap-location-pin:focus-visible { outline:3px solid #f4b942; outline-offset:2px; }
+.map-marker-info { display:grid; gap:5px; min-width:170px; max-width:250px; padding:3px; color:var(--ink); }
+.map-marker-info > small { color:var(--green); font-size:11px; font-weight:700; }
+.map-marker-info > strong { font-size:14px; }
+.map-marker-info > p { margin:0; color:var(--muted); font-size:12px; line-height:1.45; }
+.map-marker-info > button { justify-self:start; margin-top:3px; border:0; border-radius:8px; padding:6px 9px; background:var(--green-soft); color:var(--green); font-size:12px; font-weight:650; cursor:pointer; }
 
 .amap-location-pin-a {
   background: var(--green);

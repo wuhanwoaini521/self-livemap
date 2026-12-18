@@ -80,6 +80,13 @@
 }
 .compare-bar > div { flex: 1; gap: 5px; }
 .compare-bar > div button { display: flex; gap: 4px; min-width: 0; }
+.compare-bar .viewing-actions { flex:0 0 100%; min-width:0; flex-wrap:wrap; gap:6px; }
+.compare-bar .viewing-actions > * { flex:0 0 auto; white-space:nowrap; }
+.compare-bar .viewing-actions a { display:inline-flex; align-items:center; padding:7px 10px; border-radius:9px; background:var(--green-soft); color:var(--green); font-size:12px; font-weight:600; }
+.compare-bar .viewing-notice { flex:0 0 100%; margin:0; color:#8a4f16; font-size:12px; }
+.compare-bar .viewing-plan { flex:0 0 100%; font-size:12px; }
+.compare-bar .viewing-plan ol { display:flex; gap:12px; flex-wrap:wrap; margin:6px 0 0; padding-left:20px; }
+.compare-bar .viewing-plan li span { margin-left:6px; color:var(--muted); }
 .compare-dialog {
   color: var(--ink); background: var(--panel); padding: 20px; border: none; border-radius: 18px;
   width: min(740px,96vw); max-width: 96vw;
@@ -91,6 +98,25 @@
 .compare-dialog .best { background: var(--green-soft); color: var(--green); font-weight: bold; }
 .compare-dialog small { display: block; font-size: 11px; }
 .compare-dialog p { margin: 0; font-size: 12px; color: var(--muted); }
+.viewing-map-dialog {
+  color:var(--ink); background:var(--panel); width:min(960px,calc(100vw - 24px)); height:min(760px,calc(100dvh - 24px));
+  max-width:none; max-height:none; padding:0; border:1px solid var(--line); border-radius:18px; overflow:hidden;
+}
+.viewing-map-dialog[open] { display:flex; flex-direction:column; }
+.viewing-map-dialog::backdrop { background:#102e2780; }
+.viewing-map-dialog > header { display:flex; flex:none; align-items:center; justify-content:space-between; gap:12px; padding:12px 16px; border-bottom:1px solid var(--line); }
+.viewing-map-dialog > header h2 { margin:0; font-size:17px; }
+.viewing-map-dialog > header p { margin:4px 0 0; color:var(--muted); font-size:12px; }
+.viewing-map-dialog > header button,.viewing-map-footer button { border:0; border-radius:9px; padding:8px 12px; background:var(--green); color:#fff; font-weight:650; cursor:pointer; }
+.viewing-map-canvas { position:relative; flex:1; min-height:220px; overflow:hidden; }
+.viewing-map-canvas .amap-canvas { position:absolute; inset:0; }
+.viewing-map-footer { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:8px 12px; padding:10px 14px; border-top:1px solid var(--line); }
+.viewing-map-footer > p { margin:0; color:var(--muted); font-size:12px; }
+.viewing-map-stops { display:flex; flex-wrap:wrap; gap:6px; min-width:0; }
+.viewing-map-stops span { display:inline-flex; align-items:center; gap:5px; padding:5px 8px; border-radius:9px; background:var(--green-soft); font-size:12px; }
+.viewing-map-stops b { color:var(--green); }
+.viewing-map-plan { grid-column:1/-1; font-size:12px; }
+.viewing-map-plan ol { display:flex; flex-wrap:wrap; gap:6px 18px; margin:5px 0 0; padding-left:18px; }
 @container (max-width: 520px) {
   .result-card { padding: 12px; }
   .amenity-grid { grid-template-columns: repeat(2,minmax(0,1fr)); }
@@ -105,10 +131,17 @@
   .app-shell .entry-head, .app-shell #results, .app-shell .result-tools, .app-shell #map-title { scroll-margin-top: 110px; }
   .compare-bar { padding: 8px; gap: 5px; font-size: 12px; flex-wrap: wrap; }
   .compare-bar > div { order: 3; flex-basis: 100%; }
+  .compare-bar .viewing-actions { order: 4; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .compare-bar button { padding: 6px; font-size: 12px; }
   .compare-bar > button { margin-left: auto; }
   .compare-dialog { padding: 12px; }
   .compare-dialog table { font-size: 12px; }
+  .viewing-map-dialog { height:min(720px,calc(100dvh - 16px)); width:calc(100vw - 16px); border-radius:14px; }
+  .viewing-map-dialog > header { padding:9px 11px; }
+  .viewing-map-canvas { min-height:180px; }
+  .viewing-map-footer { grid-template-columns:1fr; padding:8px 10px; }
+  .viewing-map-footer button { justify-self:start; }
+  .viewing-map-plan { grid-column:auto; }
   .has-picks { padding-bottom: 112px; }
 }
 

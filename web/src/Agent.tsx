@@ -40,7 +40,7 @@ export function Delta({ before, after }: { before?: Metric; after?: Metric }) {
 type Phase = "wait" | "busy" | "done" | "warn";
 type Step = [string, Phase, string];
 export function Trace(p: {
-  mobile: boolean; parsing: boolean; rejected: boolean; constraints: number;
+  parsing: boolean; rejected: boolean; constraints: number;
   routes: Evidence[]; planning: boolean; evaluating: boolean; error: boolean; progress: string;
   poi: { done: number; pending: number; failed: number }; retry: () => void;
   ready: boolean; eligible: number; pairBusy: boolean; pairError: boolean;
@@ -63,12 +63,11 @@ export function Trace(p: {
         p.eligible ? p.eligible + " 个可比" : "暂无达标项"],
   ];
   const active = steps.find(s => s[1] === "busy") ?? steps.find(s => s[1] === "warn") ?? steps[3];
-  const open = !p.mobile || expanded;
   return <section className="agent-trace" aria-label="AI 选房过程">
-    {p.mobile ? <button aria-expanded={open} onClick={() => setExpanded(!expanded)}>
-      <UiIcon name="spark" /> AI 已帮你比过 · {active[0]} <span>{active[2]} <UiIcon name="down" /></span>
-    </button> : <strong><UiIcon name="spark" /> AI 是怎么选的</strong>}
-    {open && <ol>{steps.map(([name, phase, info], index) =>
+    <button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      <UiIcon name="spark" /> 分析过程 <span>{active[0]} · {active[2]} <UiIcon name="down" /></span>
+    </button>
+    {expanded && <ol>{steps.map(([name, phase, info], index) =>
       <li key={name} data-phase={phase}><i>{phase === "done" ? <UiIcon name="check" /> : phase === "warn" ? "!" : phase === "busy" ? "…" : index+1}</i>
         {name}<small title={info}>{info}</small></li>)}</ol>}
     {!!failed && !pending && <button className="poi-retry" onClick={p.retry}>补查暂缺配套 · {failed} 项</button>}

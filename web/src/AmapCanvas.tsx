@@ -12,6 +12,7 @@ interface Props {
   scene: MapScene;
   onPick: (id: string) => void;
   onStatusChange: (status: AMapStatus) => void;
+  hideNotice?: boolean;
 }
 
 interface AMapInstanceState {
@@ -38,7 +39,8 @@ function mapCoordinate(location: LocationRef): AMapCoordinate | null {
 }
 
 function markerText(marker: MapSceneMarker): string {
-  if (marker.kind === "destination") return marker.tag ?? "终";
+  if (marker.tag) return marker.tag;
+  if (marker.kind === "destination") return "终";
   return marker.candidateIndex === null ? "起" : candidateLabel(marker.candidateIndex);
 }
 
@@ -47,9 +49,42 @@ function markerClass(marker: MapSceneMarker): string {
   return `amap-location-pin amap-location-pin-candidate-${(marker.candidateIndex ?? 0) % CANDIDATE_COLORS.length}`;
 }
 
-function createMarker(sdk: AMapSdk, marker: MapSceneMarker, coordinate: AMapCoordinate, pick: Props["onPick"]) {
+function createMarkerInfo(marker: MapSceneMarker, pick: Props["onPick"]) {
+  const content = document.createElement("div");
+  content.className = "map-marker-info";
+  const badge = document.createElement("small");
+  badge.textContent = marker.tag ?? (marker.kind === "home" && marker.candidateIndex !== null
+    ? `候选 ${candidateLabel(marker.candidateIndex)}` : "地点");
+  const title = document.createElement("strong");
+  title.textContent = marker.location.label;
+  content.append(badge, title);
+  for (const detail of marker.details ?? []) {
+    const line = document.createElement("p");
+    line.textContent = detail;
+    content.append(line);
+  }
+  if (marker.homeId && marker.active !== undefined) {
+    const action = document.createElement("button");
+    action.type = "button";
+    action.textContent = "查看该小区路线";
+    action.onclick = event => {
+      event.stopPropagation();
+      pick(marker.homeId!);
+    };
+    content.append(action);
+  }
+  return content;
+}
+
+function createMarker(
+  sdk: AMapSdk,
+  marker: MapSceneMarker,
+  coordinate: AMapCoordinate,
+  showInfo: (marker: MapSceneMarker, coordinate: AMapCoordinate) => void,
+) {
   const selectable = marker.active !== undefined && !!marker.homeId;
-  const content = document.createElement(selectable ? "button" : "div");
+  const content = document.createElement("button");
+  content.type = "button";
   content.className = markerClass(marker);
   content.textContent = markerText(marker);
   content.setAttribute("aria-label", marker.location.label);
@@ -62,10 +97,6 @@ function createMarker(sdk: AMapSdk, marker: MapSceneMarker, coordinate: AMapCoor
     if (marker.active && marker.score != null) content.textContent += " · ★ " + marker.score;
     content.setAttribute("aria-pressed", String(marker.active));
     content.setAttribute("aria-label", marker.location.label + " " + time);
-    content.onclick = event => {
-      event.stopPropagation();
-      pick(marker.homeId!);
-    };
     if (marker.active) {
       const name = document.createElement("span");
       name.className = "pin-name";
@@ -73,6 +104,10 @@ function createMarker(sdk: AMapSdk, marker: MapSceneMarker, coordinate: AMapCoor
       content.append(name);
     }
   }
+  content.onclick = event => {
+    event.stopPropagation();
+    showInfo(marker, coordinate);
+  };
   return new sdk.Marker({
     position: coordinate,
     zIndex: marker.active ? 220 : marker.kind === "destination" ? 180 : 100,
@@ -117,7 +152,11 @@ function separateLabels(host: HTMLElement, inset: number) {
   }
 }
 
-function createOverlays(sdk: AMapSdk, scene: MapScene, pick: Props["onPick"]) {
+function createOverlays(
+  sdk: AMapSdk,
+  scene: MapScene,
+  showInfo: (marker: MapSceneMarker, coordinate: AMapCoordinate) => void,
+) {
   const overlays = [];
   const fitOverlays = [];
   const confirmedMarkers = scene.markers.filter(marker => mapCoordinate(marker.location));
@@ -125,7 +164,7 @@ function createOverlays(sdk: AMapSdk, scene: MapScene, pick: Props["onPick"]) {
   for (const marker of confirmedMarkers) {
     const coordinate = mapCoordinate(marker.location);
     if (!coordinate) continue;
-    const overlay = createMarker(sdk, marker, coordinate, pick);
+    const overlay = createMarker(sdk, marker, coordinate, showInfo);
     overlays.push(overlay);
     fitOverlays.push(overlay);
   }
@@ -225,7 +264,7 @@ function MapNotice({ status, hasMarkers, hasRoutes, hasRouteEvidence }: { status
   );
 }
 
-export function AmapCanvas({ scene, inset, onStatusChange, onPick }: Props) {
+export function AmapCanvas({ scene, inset, onStatusChange, onPick, hideNotice = false }: Props) {
   const pick = useRef(onPick);
   useEffect(() => { pick.current = onPick; }, [onPick]);
   const hostRef = useRef<HTMLDivElement>(null);
@@ -288,7 +327,8 @@ export function AmapCanvas({ scene, inset, onStatusChange, onPick }: Props) {
           viewMode: "2D",
           center: [116.405, 39.904],
           zoom: 11.55,
-          mapStyle: "amap://styles/whitesmoke",
+          mapStyle: "amap://styles/normal",
+          showLabel: true,
           resizeEnable: true,
           dragEnable: true,
           zoomEnable: true,
@@ -316,7 +356,11 @@ export function AmapCanvas({ scene, inset, onStatusChange, onPick }: Props) {
 
   useEffect(() => {
     if (!mapState || status !== "ready" || !size.width || !size.height) return;
-    const { overlays, fitOverlays } = createOverlays(mapState.sdk, scene, id => pick.current(id));
+    const infoWindow = new mapState.sdk.InfoWindow({ isCustom: false, autoMove: true, offset: [0, -24] });
+    const { overlays, fitOverlays } = createOverlays(mapState.sdk, scene, (marker, coordinate) => {
+      infoWindow.setContent(createMarkerInfo(marker, id => pick.current(id)));
+      infoWindow.open(mapState.map, coordinate);
+    });
     mapState.map.clearMap();
     if (overlays.length > 0) mapState.map.add(overlays);
     // Keep the user's zoom and pan while switching between the same candidates.
@@ -361,7 +405,7 @@ export function AmapCanvas({ scene, inset, onStatusChange, onPick }: Props) {
   return (
     <div className="amap-canvas">
       <div ref={hostRef} className="amap-map-host" aria-label="高德地图底图" />
-      <MapNotice status={status} hasMarkers={hasMarkers} hasRoutes={hasRoutes} hasRouteEvidence={scene.routeOptions.length > 0} />
+      {!hideNotice && <MapNotice status={status} hasMarkers={hasMarkers} hasRoutes={hasRoutes} hasRouteEvidence={scene.routeOptions.length > 0} />}
     </div>
   );
 }

@@ -92,6 +92,12 @@ export interface AMapOverlay {
   [key: string]: unknown;
 }
 
+export interface AMapInfoWindow {
+  setContent(content: HTMLElement | string): void;
+  open(map: AMapMapInstance, position: AMapPoint): void;
+  close(): void;
+}
+
 export interface AMapMapInstance {
   panTo?(position: AMapCoordinate, duration?: number): void;
   add(overlays: AMapOverlay | AMapOverlay[]): void;
@@ -117,6 +123,7 @@ export interface AMapSdk {
   Marker: new (options: Record<string, unknown>) => AMapOverlay;
   Polyline: new (options: Record<string, unknown>) => AMapOverlay;
   Circle: new (options: Record<string, unknown>) => AMapOverlay;
+  InfoWindow: new (options?: Record<string, unknown>) => AMapInfoWindow;
   LngLat: new (lng: number, lat: number) => AMapPointLike;
   PlaceSearch: new (options: Record<string, unknown>) => {
     search(keyword: string, callback: AMapSearchCallback): void;

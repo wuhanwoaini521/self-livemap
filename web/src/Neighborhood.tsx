@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { NeighborhoodSession, nearbyServices, planLocalWalk, serviceTypes, type ServicePlace, type ServiceType, type Walk } from "./amapRoutes";
+import { createAMapNavigation, searchAMapAround, type NearbyMCPPlace } from "./api";
 import type { Evidence, LocationRef } from "./types";
 import "./neighborhood.css";
 
@@ -43,13 +44,14 @@ export function homeKey(place: LocationRef) {
   return JSON.stringify([place.id, place.cityCode, place.lng, place.lat]);
 }
 
-export function Neighborhood({ home, sessions, routes, trip, onTrip, onResults }: {
+export function Neighborhood({ home, sessions, routes, trip, onTrip, onResults, personalizedTerms = [] }: {
   onResults: () => void;
   sessions: Map<string, NeighborhoodSession>;
   home: LocationRef;
   routes: Evidence[];
   trip: LocalTrip | null;
   onTrip: Dispatch<SetStateAction<LocalTrip | null>>;
+  personalizedTerms?: string[];
 }) {
   const key = homeKey(home);
   const [session] = useState(() => sessions.get(key) ?? new NeighborhoodSession());
@@ -57,6 +59,11 @@ export function Neighborhood({ home, sessions, routes, trip, onTrip, onResults }
   const [retry, setRetry] = useState(0);
   const [requested, setRequested] = useState(false);
   const [expanded, setExpanded] = useState<ServiceType["group"] | null>(null);
+  const [mcpKeyword, setMcpKeyword] = useState("");
+  const [mcpResults, setMcpResults] = useState<NearbyMCPPlace[]>([]);
+  const [mcpBusy, setMcpBusy] = useState(false);
+  const [mcpMessage, setMcpMessage] = useState("");
+  const [mcpNavigation, setMcpNavigation] = useState<Record<string, string>>({});
   const [walks, setWalks] = useState(() => new Map(session.walks));
   const request = useRef(0);
   const tripBox = useRef<HTMLDivElement>(null);
@@ -135,6 +142,29 @@ export function Neighborhood({ home, sessions, routes, trip, onTrip, onResults }
   const missing = serviceTypes.filter(type => results.some(item =>
     item.type === type && !item.failed && !item.results.length));
   const selected = choices.find(item => item.location.id === trip?.destination.id);
+  async function searchPersonalized(keyword = mcpKeyword) {
+    const clean = keyword.trim();
+    if (!clean || home.lng == null || home.lat == null) return;
+    setMcpKeyword(clean);
+    setMcpBusy(true);
+    setMcpMessage("");
+    try {
+      const response = await searchAMapAround(clean, {lng:home.lng,lat:home.lat});
+      setMcpResults(response.results);
+      if (!response.results.length) setMcpMessage("1 公里内暂未查到相关地点");
+    } catch (error) {
+      setMcpMessage(error instanceof Error ? error.message : "高德周边搜索暂时不可用");
+      setMcpResults([]);
+    } finally { setMcpBusy(false); }
+  }
+  async function navigatePersonalized(place: NearbyMCPPlace) {
+    try {
+      const {url} = await createAMapNavigation(place.location);
+      setMcpNavigation(previous => ({...previous,[place.id]:url}));
+    } catch {
+      setMcpMessage("导航链接暂时不可用，请稍后重试");
+    }
+  }
   function recommendation(group: ServiceType["group"]) {
     const options = choices.filter(item => item.type.group === group);
     return group === "吃饭买菜"
@@ -158,6 +188,33 @@ export function Neighborhood({ home, sessions, routes, trip, onTrip, onResults }
       <button onClick={() => setRequested(true)}>查完整周边配套</button>
       <small>最多补查 {serviceTypes.length - session.results.size} 类，切换小区不会自动查询。</small>
     </div>}
+    <section className="personalized-amenities" aria-label="个性化周边搜索">
+      <strong>按你的生活偏好找配套</strong>
+      <form onSubmit={event => { event.preventDefault(); void searchPersonalized(); }}>
+        <input aria-label="个性化配套关键词" value={mcpKeyword} maxLength={80}
+          onChange={event => setMcpKeyword(event.currentTarget.value)} placeholder="例如：宠物医院、游泳馆" />
+        <button disabled={mcpBusy || !mcpKeyword.trim() || home.lng == null}>{mcpBusy ? "搜索中…" : "搜索"}</button>
+      </form>
+      <div className="personalized-suggestions">
+        {[...new Set([...personalizedTerms, "宠物医院","健身房","充电站","游泳馆"])].slice(0,6).map(keyword =>
+          <button key={keyword} disabled={mcpBusy || home.lng == null}
+            onClick={() => void searchPersonalized(keyword)}>{keyword}</button>)}
+      </div>
+      {mcpMessage && <p role="status">{mcpMessage}</p>}
+      {!!mcpResults.length && <ul className="personalized-results">
+        {mcpResults.map(place => <li key={place.id}>
+          {place.photo[0] && <img src={place.photo[0]} alt="" loading="lazy" />}
+          <div><strong>{place.name}</strong><small>{place.address || place.businessArea || "地址待补充"}</small>
+            <small>直线 {place.distance} 米{place.rating ? ` · 评分 ${place.rating}` : ""}
+              {place.openingHours ? ` · ${place.openingHours}` : ""}</small>
+            <small>{place.source || "高德 MCP"}</small>
+          </div>
+          {mcpNavigation[place.id] ? <a href={mcpNavigation[place.id]}>导航</a>
+            : <button onClick={() => void navigatePersonalized(place)}>导航</button>}
+        </li>)}
+      </ul>}
+      <small>高德 MCP 实时查询，距离为直线估算，营业信息以地点详情为准。</small>
+    </section>
     {(requested || results.length > 0) && <div className="life-groups">
       {groups.map(group => {
         const best = recommendation(group);

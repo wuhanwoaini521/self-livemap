@@ -115,7 +115,7 @@ try {
     assert.equal(await startAiButton.isVisible(), true);
     assert.match(await startAiButton.innerText(), /描述我的选房需求/);
     assert.equal(await page.locator(".start-steps li").count(), 3, "start panel should explain the three steps");
-    await page.getByText("候选来自高德住宅地点，不含房源和价格；路线为高德规划估计。").waitFor();
+    await page.getByText("高德小区与路线估算，不含房源和价格。").waitFor();
     assert.equal(await page.locator(".workbench-control-row").count(), 0);
     assert.equal(await page.getByRole("button", { name: /权重/ }).count(), 0);
     assert.equal(await page.getByLabel("通勤方式").count(), 0);
@@ -133,7 +133,9 @@ try {
         const scroll = node.querySelector(".decision-scroll");
         return scroll.scrollHeight <= scroll.clientHeight + 1;
       }), "start sheet should fit its content");
-      assert.ok(sheet.height < 500, "start sheet should stay compact");
+      assert.ok(sheet.height < 425, "start sheet should stay compact");
+      assert.equal(await page.locator(".start-steps").isVisible(), false);
+      assert.equal(await page.locator(".request-example").count(), 0);
       await page.locator(".map-invitation").waitFor();
       const badge = await page.locator(".network-ready").boundingBox();
       assert.ok(badge && badge.y + badge.height < sheet.y);
@@ -168,14 +170,16 @@ try {
         assert.equal(scenarioLayout.inside, true);
       }
       if (width === 390) {
+        await page.locator(".start-guide summary").click();
+        await page.locator(".start-steps").waitFor();
+        await page.locator(".start-guide summary").click();
+        await startAiButton.click();
+        await page.locator(".phrase-panel .request-example").waitFor();
         await page.locator(".request-example").click();
         assert.equal(await page.getByLabel("一句话设置条件").inputValue(), "我在大连海事大学上班，步行不超过20分钟，周边要方便买菜");
         await btn("AI 理解需求").waitFor();
         assert.equal(aiRequests.length, 0);
-        const examplePanel = await page.locator(".phrase-slot-example .phrase-panel").boundingBox();
-        const exampleButton = await page.locator(".request-example").boundingBox();
-        assert.ok(examplePanel && exampleButton && examplePanel.y >= exampleButton.y + exampleButton.height - 1,
-          "example prompt should open the AI panel just below the example strip inside the drawer");
+        assert.equal(await page.locator(".request-example").count(), 0);
         await btn("取消").click();
         const topbarBefore = await page.locator(".location-picker").boundingBox();
         await page.locator(".start-panel .start-action button").click();
@@ -244,7 +248,11 @@ try {
   assert.equal(await weight.inputValue(), "55");
   assert.match(await page.locator(".workbench-weight").innerText(), /55%/);
   await page.getByLabel("小区排序").selectOption("配套最全");
+  const analysisToggle = page.locator(".agent-trace > button[aria-expanded]");
+  assert.equal(await analysisToggle.getAttribute("aria-expanded"), "false");
+  await analysisToggle.click();
   await page.locator(".agent-trace li[data-phase=done]").nth(3).waitFor();
+  await analysisToggle.click();
   await page.locator(".agent-chips").getByText("更看重配套").click();
   assert.equal(await weight.inputValue(), "30");
   await page.locator(".agent-baseline .agent-deltas").filter({hasText:"排名 ↑"}).waitFor();
@@ -300,7 +308,15 @@ try {
   await page.waitForTimeout(350);
   assert.ok(await page.locator(".life-groups button").first().evaluate(node => node.offsetHeight < 95));
   await page.screenshot({path:"artifacts/fixtures/nearby-mobile.png"});
+  const drawerBody = page.locator(".decision-scroll");
+  assert.equal(await drawerBody.evaluate(node => node.scrollTop), 0);
+  assert.ok((await page.locator(".life-panel").boundingBox()).y < 340);
+  await drawerBody.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  const back = await btn("返回候选列表").boundingBox();
+  const body = await drawerBody.boundingBox();
+  assert.ok(back.y >= body.y && back.y < body.y + 20);
   await btn("返回候选列表").click();
+  assert.equal(await drawerBody.evaluate(node => node.scrollTop), 0);
   const handle = page.locator(".sheet-handle");
   await handle.click();
   await page.waitForTimeout(320);
@@ -439,6 +455,7 @@ try {
   await btn(/同意匿名计时/).click();
   await btn("未完成").click();
   await page.getByText(/未完成 · 本机记录/).waitFor();
+  await page.locator(".start-action button").click();
   await page.locator(".request-example").click();
   await page.getByLabel("一句话设置条件").waitFor();
   assert.equal(await page.locator(".model-ready").count(), 0);

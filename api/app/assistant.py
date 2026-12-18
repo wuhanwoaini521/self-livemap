@@ -4,7 +4,7 @@ import os
 from http.client import HTTPException as HTTPProtocolError
 from pathlib import Path
 from threading import BoundedSemaphore
-from typing import Literal
+from typing import Annotated, Literal
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
@@ -12,7 +12,7 @@ from uuid import UUID
 
 from dotenv import dotenv_values
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.schemas import Category
 
@@ -22,6 +22,8 @@ slots = BoundedSemaphore(3)
 Focus = Literal["commute", "park", "market", "supermarket", "subway", "amenities", "score"]
 Mode = Literal["walking", "transit", "riding"]
 Facility = Literal["park", "market", "supermarket", "subway"]
+CustomPreference = Annotated[str, StringConstraints(min_length=2, max_length=32,
+                                                    pattern=r"^[\u4e00-\u9fffA-Za-z0-9]+$")]
 
 
 class StrictFields(BaseModel):
@@ -46,6 +48,7 @@ class Query(StrictFields):
 class Proposal(StrictFields):
     workplace: str | None = Field(default=None, min_length=2, max_length=80)
     preferences: list[Facility] = Field(default_factory=list, max_length=4)
+    customPreferences: list[CustomPreference] = Field(default_factory=list, max_length=4)
     mode: Mode | None
     focus: Focus
     changes: list[Limit] = Field(max_length=5)
@@ -110,7 +113,12 @@ def chat(query: StrictFields, prompt: str, url: str, model: str, key: str) -> st
 
 
 def complete(query: Query, url: str, model: str, key: str) -> Proposal:
-    return Proposal.model_validate_json(chat(query, PROMPT, url, model, key))
+    instructions = (
+        ' Return the JSON key "customPreferences" as up to four short POI category names '
+        'the user explicitly wants that are not represented by park, market, supermarket, or subway. '
+        'Use plain category names such as "宠物医院" or "游泳馆". Never infer sensitive traits or addresses.'
+    )
+    return Proposal.model_validate_json(chat(query, PROMPT + instructions, url, model, key))
 
 
 class Tradeoff(StrictFields):
@@ -162,6 +170,7 @@ def validate_changes(query: Query, proposal: Proposal):
     if proposal.workplace and proposal.workplace not in query.text:
         proposal.workplace = None
     proposal.preferences = list(dict.fromkeys(proposal.preferences))
+    proposal.customPreferences = list(dict.fromkeys(proposal.customPreferences))[:4]
     current = {item.category: item for item in query.current}
     changes = {item.category: item for item in proposal.changes}
     if len(changes) != len(proposal.changes) or Category.COMMUTE not in current:

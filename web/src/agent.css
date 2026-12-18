@@ -29,8 +29,6 @@
 .service-pin { color:#79591f; font:600 11px/1.25 system-ui; box-shadow:0 1px 6px #58432129; pointer-events:none; }
 @media (max-width:899px) {
   .agent-trace,.agent-conclusion { padding:7px 10px; border-radius:11px; }
-  .agent-trace { position:sticky; top:0; z-index:3; }
-  .decision-scroll:has(.agent-trace) { scroll-padding-top:44px; }
   .agent-trace button { min-height:22px; }
   .spatial-key { margin:0; }
   .spatial-key span { font-size:10px; padding:2px 4px; }

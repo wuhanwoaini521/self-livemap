@@ -1,14 +1,18 @@
 import { UiIcon } from "./UiIcon";
-import { useEffect, useRef, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type PointerEvent, type ReactNode } from "react";
 
 const stops = ["collapsed", "half", "full"] as const;
 export type Snap = typeof stops[number];
 
-export function Drawer({ snap, onSnap, onInset, count, children }: {
+export function Drawer({ snap, onSnap, onInset, count, children, detail }: {
   snap: Snap; onSnap: (snap: Snap) => void; onInset: (height: number) => void;
-  count: number; children: ReactNode;
+  count: number; children: ReactNode; detail: boolean;
 }) {
   const sheet = useRef<HTMLElement>(null);
+  const scroll = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    scroll.current?.scrollTo(0, 0);
+  }, [detail]);
   const drag = useRef<{ y: number; height: number; moved: boolean } | null>(null);
   useEffect(() => {
     const node = sheet.current!;
@@ -61,6 +65,6 @@ export function Drawer({ snap, onSnap, onInset, count, children }: {
       <i /><strong className="sheet-title">{count ? count + " 个候选小区" : "住这儿"}</strong>
       <span className="sheet-action">{snap === "full" ? "收起看地图" : snap === "half" ? "展开列表" : "查看列表"}<UiIcon name="arrow" /></span>
     </button>
-    <div className="decision-scroll">{children}</div>
+    <div className="decision-scroll" ref={scroll}>{children}</div>
   </aside>;
 }

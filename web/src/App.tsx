@@ -176,7 +176,6 @@ export function App() {
     ? prev.filter(item => item !== id) : prev.length < 3 ? [...prev, id] : prev);
   const [phrase, setPhrase] = useState("");
   const [editor, setEditor] = useState<"filters" | "phrase" | "weight" | null>(null);
-  const [phraseOrigin, setPhraseOrigin] = useState<"start" | "example">("start");
   const advisor = useAdvisor();
   const parsed = advisor.proposal ? { rules: advisor.rules, walk: advisor.walk, skipped: [] } : parsePreferences(phrase);
   const destination = advisor.proposal?.workplace;
@@ -513,7 +512,7 @@ export function App() {
       }
     } finally { retryController.current = null; setRetrying(false); }
   }
-  const trace = (workplace || advisor.busy || advisor.message) && <Trace mobile={!!inset}
+  const trace = (workplace || advisor.busy || advisor.message) && <Trace
     parsing={advisor.busy} rejected={!!advisor.message} constraints={requirements.length}
     planning={calculating && !evidence} progress={progress} evaluating={comparisonPending}
     error={!!error} ready={!!comparison} eligible={values.size}
@@ -573,21 +572,23 @@ export function App() {
     }
   }
 
-  function openRequest(example?: string) {
-    if (example) {
-      advisor.clear();
-      setPhrase(example);
-      setPhraseOrigin("example");
-    } else {
-      setPhraseOrigin("start");
+  function openRequest() {
+    if (editor === "phrase") {
+      setEditor(null);
+      return;
     }
     setEditor("phrase");
     requestAnimationFrame(() => document.getElementById("query-phrase")?.focus({ preventScroll: true }));
   }
   const phrasePanel = editor === "phrase" ? <div className="quick-input phrase-panel">
     <textarea id="query-phrase" aria-label="一句话设置条件" rows={2} maxLength={240}
-      placeholder="例如：在大连海事大学上班，步行 20 分钟内，附近有超市和地铁"
+      placeholder="说说工作地点、通勤时间和周边需求"
       value={phrase} onChange={event => { advisor.clear(); setPhrase(event.currentTarget.value); }} />
+    {!workplace && !phrase && <button className="request-example" onClick={() => {
+      advisor.clear();
+      setPhrase(exampleRequest);
+      document.getElementById("query-phrase")?.focus();
+    }}>填入示例 · {exampleRequest}</button>}
     {advisor.enabled && !advisor.proposal && <small>点击 AI 才发送需求和偏好，请勿填写住址。</small>}
     {advisor.message && <p role="status">{advisor.message}</p>}
     {reviewing && <div aria-live="polite">
@@ -787,8 +788,8 @@ export function App() {
                 <CommunityReviews key={"review-" + current.homeId} homeId={current.homeId} />
               </div>}
             </MapWorkspace>
-            <Drawer snap={snap} onSnap={next => { setRoutePreview(false); setSnap(next); }} onInset={setInset} count={comparison?.homes.length ?? 0}>
-              {!!inset && trace}
+            <Drawer snap={snap} onSnap={next => { setRoutePreview(false); setSnap(next); }} onInset={setInset} count={comparison?.homes.length ?? 0}
+              detail={view === "地图" && !!visible}>
               <div ref={setPanel} className="candidate-slot" />
                   {workplace && <div hidden={!comparison || comparisonPending} className="decision-tools" aria-label="决策工具">
                     <details id="pair-planner" className="quick-input decision" open={pairExpanded} onToggle={event => setPairExpanded(event.currentTarget.open)}>
@@ -811,26 +812,24 @@ export function App() {
                 <h2>从工作地出发，<br />找到合适的家。</h2>
                 <p>{!!inset && <UiIcon name="spark" />}比较真实路线、周边配套和两个人的通勤时间。</p>
                 <div className="start-action">
-                  <button onClick={() => openRequest()}><UiIcon name="spark" />描述我的选房需求</button>
+                  <button onClick={openRequest} aria-expanded={editor === "phrase"}><UiIcon name="spark" />{editor === "phrase" ? "收起需求" : "描述我的选房需求"}</button>
                   {!!inset && advisor.ready && <span className="model-ready" role="status"><UiIcon name="ready" />AI 已就绪</span>}
                 </div>
-                {editor === "phrase" && phraseOrigin === "start" && phrasePanel}
+                {phrasePanel}
+                <details className="start-guide" open={!inset}>
+                <summary>如何选房</summary>
                 <ol className="start-steps" aria-label="选房步骤">
                   <li><i>1</i><span><strong>选工作地</strong>——公司、园区或地铁站</span></li>
                   <li><i>2</i><span><strong>设条件</strong>——通勤上限和生活配套，或一句话告诉 AI</span></li>
                   <li><i>3</i><span><strong>比小区</strong>——看真实路线、评分和双人通勤，再决定先看哪套</span></li>
                 </ol>
-                <p className="start-trust">候选来自高德住宅地点，不含房源和价格；路线为高德规划估计。</p>
+                </details>
+                <p className="start-trust">高德小区与路线估算，不含房源和价格。</p>
               </div>}
-            {!!inset && !workplace && <button className="request-example" onClick={() => openRequest(exampleRequest)}>
-              <UiIcon name="spark" /><span>试着说：“{exampleRequest}”</span>
-            </button>}
-            {!!inset && !workplace && editor === "phrase" && phraseOrigin === "example" &&
-              <div className="phrase-slot-example">{phrasePanel}</div>}
-            {!inset && trace}
             {comparison && !comparisonPending && view === "列表" && <Conclusion items={leaders} values={values}
               order={order} weight={weight} mode={travel} partner={pairMap?.routes} pair={pairActive} paired={!!pairState.ids.length}
               previous={baseline} run={simulate} undo={undo} />}
+            {trace}
             {view === "列表" && options.length > 0 && <details className="gain-panel" key={currentEvaluationKey}>
               <summary>放宽一项 · 最多新增 {Math.max(...options.map(o => o.extra.length))} 个小区</summary>
               <small>每行独立估算，只计算已核实的现有路线，可撤回。</small>
@@ -900,10 +899,7 @@ export function App() {
               details={id => {
                 showMap(id, false);
                 setView("地图");
-                if (inset) {
-                  setSnap("full");
-                  requestAnimationFrame(() => document.querySelector(".result-tools")?.scrollIntoView({ block: "start" }));
-                }
+                if (inset) setSnap("full");
               }}
               picks={picks} toggle={togglePick} showMap={showMap} comparison={visible} rules={requirements} />}
             {view === "地图" && visible && <div className="home-overview">
@@ -937,6 +933,7 @@ export function App() {
                 </div>
               </section>
               {location && <Neighborhood key={homeKey(location)} sessions={sessions} home={location}
+                personalizedTerms={advisor.customPreferences}
                 onResults={() => refreshServices(value => value + 1)}
                 routes={selected} trip={localTrip} onTrip={trip => { setTrip(trip); if (trip && inset) { setRoutePreview(true); setSnap("collapsed"); } }} />}
             </div>}
@@ -957,7 +954,7 @@ export function App() {
           </div>
         </div>
       </main>
-      {comparison && !comparisonPending && <CompareBar quotes={quotes} picks={picks} scores={scores} toggle={togglePick}>
+      {comparison && !comparisonPending && <CompareBar quotes={quotes} picks={picks} scores={scores} toggle={togglePick} origin={workplace} homes={homes}>
         <Recommendation items={comparison.homes.filter(h => picks.includes(h.homeId))} scores={scores} focus={advisor.focus}
           preferences={advisor.preferences} commute={requirements[0]} />
       </CompareBar>}

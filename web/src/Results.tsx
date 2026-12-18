@@ -1,10 +1,12 @@
 import { UiIcon } from "./UiIcon";
-import { useEffect, useReducer, useRef } from "react";
+import { AmapCanvas, type AMapStatus } from "./AmapCanvas";
+import { useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { createAMapNavigation, createAMapPersonalMap, planAMapViewing, type ViewingPlan } from "./api";
 import { nearbyServices, NeighborhoodSession, serviceTypes } from "./amapRoutes";
 import { homeKey } from "./Neighborhood";
 import { places, travelLabels, type TravelMode, type Evidence, type ComparisonResponse, type HomeResult, type LocationRef, type Requirement } from "./types";
 import "./results.css";
-import { candidateLabel } from "./mapScene";
+import { candidateLabel, CANDIDATE_COLORS, type MapScene } from "./mapScene";
 
 export const categories = serviceTypes.filter(type => Object.values(places).includes(type.name));
 export type Order = "综合评分" | "通勤最短" | "配套最全";
@@ -143,14 +145,92 @@ export function ResultList({ items, scores, mode, picks, toggle, showMap, compar
   })}</div>;
 }
 
-export function CompareBar({ quotes, picks, scores, toggle, children }: {
+export function CompareBar({ quotes, picks, scores, toggle, children, origin, homes }: {
   quotes: Record<string, string>;
   children: React.ReactNode;
   picks: string[]; scores: Scores; toggle: (id: string) => void;
+  origin: LocationRef | null;
+  homes: LocationRef[];
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const selected = picks.flatMap(id => scores.has(id) ? [scores.get(id)!] : []);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [mapUrl, setMapUrl] = useState("");
+  const [plan, setPlan] = useState<ViewingPlan | null>(null);
+  const [navigation, setNavigation] = useState<Record<string, string>>({});
+  const [mapStatus, setMapStatus] = useState<AMapStatus>("checking");
+  const viewingMapRef = useRef<HTMLDialogElement>(null);
+  const selected = useMemo(() => picks.flatMap(id => scores.has(id) ? [scores.get(id)!] : []), [picks, scores]);
+  const points = useMemo(() => selected.flatMap(({home}) => {
+    const location = homes.find(item => item.id === home.homeId);
+    return location && location.lng != null && location.lat != null && location.entranceSource !== "synthetic"
+      ? [location] : [];
+  }), [selected, homes]);
+  const start = origin?.lng != null && origin.lat != null ? origin : null;
+  const viewingScene = useMemo<MapScene>(() => {
+    const orderedStops = plan?.stops.flatMap(stop => points.filter(point => point.id === stop.poiId)) ?? [];
+    const routes = plan && start ? plan.legs.flatMap((leg, index) => {
+      const destination = orderedStops[index];
+      const routeOrigin = index === 0 ? start : orderedStops[index - 1];
+      if (!destination || !routeOrigin || !leg.geometry || leg.geometry.length < 2) return [];
+      return [{
+        id: `viewing-leg-${index}`, homeId: destination.id, label: `第 ${index + 1} 段`,
+        color: CANDIDATE_COLORS[index % CANDIDATE_COLORS.length], lineStyle: "solid" as const,
+        selected: true, origin: routeOrigin, destination, path: leg.geometry, evidence: { source: "amap" as const },
+      }];
+    }) : [];
+    const orderById = new Map((plan?.stops ?? []).map((stop, index) => [stop.poiId, index + 1]));
+    return {
+      markers: [
+        ...(start ? [{ location: start, kind: "destination" as const, homeId: null, candidateIndex: null, tag: "起点", details: ["看房路线出发地"] }] : []),
+        ...points.map((location, candidateIndex) => {
+          const order = orderById.get(location.id) ?? candidateIndex + 1;
+          const leg = plan?.legs.find((_, index) => plan.stops[index]?.poiId === location.id);
+          return {
+            location, kind: "home" as const, homeId: location.id, candidateIndex: order - 1, tag: String(order),
+            details: [plan ? `建议第 ${order} 站` : `已选看房点 ${candidateIndex + 1}`,
+              ...(leg?.duration == null ? [] : [`从上一站步行约 ${Math.ceil(leg.duration / 60)} 分钟`])],
+          };
+        }),
+      ],
+      routes, routeOptions: routes, links: [], ranges: [],
+      requirement: { id: "viewing-map", category: "commute", metric: "durationSec", maxValue: 0, required: false },
+      selectedRoute: routes[0] ?? null,
+    };
+  }, [plan, points, start]);
   if (!selected.length) return null;
+  const viewingStops = plan ? plan.stops.flatMap(stop => points.filter(point => point.id === stop.poiId)) : points;
+  function showViewingMap() {
+    if (points.length !== selected.length) return;
+    viewingMapRef.current?.showModal();
+  }
+  async function makePlan() {
+    if (!start || points.length !== selected.length) return;
+    setBusy(true); setNotice(""); setPlan(null);
+    try {
+      setPlan(await planAMapViewing({lng:start.lng!,lat:start.lat!}, points.map(home =>
+        ({poiId:home.id,name:home.label,lng:home.lng!,lat:home.lat!}))));
+    } catch (error) { setNotice(error instanceof Error ? error.message : "看房路线暂时不可用"); }
+    finally { setBusy(false); }
+  }
+  async function makeMap() {
+    if (points.length !== selected.length) return;
+    setBusy(true); setNotice(""); setMapUrl("");
+    try { setMapUrl((await createAMapPersonalMap(points.map(home =>
+      ({poiId:home.id,name:home.label,lng:home.lng!,lat:home.lat!})))).url); }
+    catch (error) { setNotice(error instanceof Error ? error.message : "看房地图暂时无法生成"); }
+    finally { setBusy(false); }
+  }
+  async function navigate(home: LocationRef) {
+    if (home.lng == null || home.lat == null) return;
+    setBusy(true); setNotice("");
+    try {
+      const result = await createAMapNavigation({lng:home.lng!,lat:home.lat!});
+      setNavigation(previous => ({...previous,[home.id]:result.url}));
+    }
+    catch (error) { setNotice(error instanceof Error ? error.message : "导航链接暂时不可用"); }
+    finally { setBusy(false); }
+  }
   const rows = [
     ...(selected.some(s => quotes[s.home.homeId]) ? [{title:"月租报价（自填）", values:selected.map(s => Number(quotes[s.home.homeId]) || null), format:(v:number|null) => v == null ? "待核实" : v + " 元"}] : []),
     { title: "通勤时间", values: selected.map(s => s.seconds), format: duration },
@@ -164,6 +244,27 @@ export function CompareBar({ quotes, picks, scores, toggle, children }: {
       <div>{selected.map(({ home }) => <button key={home.homeId} aria-label={"移出对比 " + home.label}
         onClick={() => toggle(home.homeId)}><span>{home.label}</span> ×</button>)}</div>
       <button disabled={selected.length < 2} onClick={() => ref.current?.showModal()}>{selected.length < 2 ? "再选一个" : "并排对比"}</button>
+      <div className="viewing-actions">
+        {selected.map(({home}) => {
+          const location = homes.find(item => item.id === home.homeId);
+          return navigation[home.homeId]
+            ? <a key={home.homeId} href={navigation[home.homeId]}>{home.label} · 在高德导航</a>
+            : <button key={home.homeId} disabled={busy || !location || location.lng == null || location.lat == null}
+                onClick={() => location && void navigate(location)}>导航到{home.label}</button>;
+        })}
+        <button disabled={busy || !start || points.length !== selected.length} onClick={() => void makePlan()}>规划看房顺序</button>
+        <button disabled={points.length !== selected.length} onClick={showViewingMap}>本页查看看房地图</button>
+        <button disabled={busy || points.length !== selected.length} onClick={() => void makeMap()}>
+          {busy && !mapUrl ? "正在处理…" : "生成高德分享链接"}
+        </button>
+        {mapUrl && <a href={mapUrl} target="_blank" rel="noreferrer">可选：在高德地图打开 ↗</a>}
+      </div>
+      {notice && <p className="viewing-notice" role="status">{notice}</p>}
+      {plan && <section className="viewing-plan" aria-live="polite">
+        <strong>建议看房顺序 · 步行约 {Math.ceil(plan.totalDuration/60)} 分钟</strong>
+        <ol>{plan.legs.map((leg,index)=><li key={index}>{leg.from} → {leg.to}
+          {leg.duration != null && <span>{Math.ceil(leg.duration/60)} 分钟</span>}</li>)}</ol>
+      </section>}
     </div>
     <dialog className="compare-dialog" ref={ref} aria-label="小区并排对比">
       <header><h2>小区对比</h2><button onClick={() => ref.current?.close()}>关闭</button></header>
@@ -178,6 +279,27 @@ export function CompareBar({ quotes, picks, scores, toggle, children }: {
         })}</tbody>
       </table>
       <p>配套为直线距离。仅比较已有数值，并列最优同时标记。</p>
+    </dialog>
+    <dialog className="viewing-map-dialog" ref={viewingMapRef} aria-label="站内看房地图">
+      <header>
+        <div><h2>看房地图</h2><p>工作地和已选小区 · {mapStatus === "ready" ? "地图已加载" : mapStatus === "error" || mapStatus === "not-configured" ? "地图暂不可用" : "正在加载地图"}</p></div>
+        <button onClick={() => viewingMapRef.current?.close()}>关闭</button>
+      </header>
+      <div className="viewing-map-canvas">
+        <AmapCanvas inset={0} scene={viewingScene} onPick={() => {}} onStatusChange={setMapStatus} hideNotice />
+      </div>
+      <footer className="viewing-map-footer">
+        <div className="viewing-map-stops">
+          {start && <span><b>起点</b>{start.label}</span>}
+          {viewingStops.map((home, index) => <span key={home.id}><b>{index + 1}</b>{home.label}</span>)}
+        </div>
+        {plan
+          ? <section className="viewing-map-plan"><strong>建议看房顺序 · 步行约 {Math.ceil(plan.totalDuration / 60)} 分钟</strong>
+            <ol>{plan.legs.map((leg, index) => <li key={index}>{leg.from} → {leg.to}{leg.duration != null && ` · ${Math.ceil(leg.duration / 60)} 分钟`}</li>)}</ol>
+          </section>
+          : <p>地图标出工作地和已选小区。路线顺序可点“规划看房顺序”生成。</p>}
+        <button disabled={busy || !start || points.length !== selected.length} onClick={() => void makePlan()}>规划看房顺序</button>
+      </footer>
     </dialog>
   </>;
 }

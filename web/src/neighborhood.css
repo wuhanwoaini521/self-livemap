@@ -25,6 +25,27 @@
 .life-summary summary { cursor: pointer; }
 .life-panel header span { border-radius: 16px; background: var(--green-soft); padding: 2px 7px; }
 .life-panel button { cursor: pointer; color: var(--green); border: 0; background: none; font-size: 13px; }
+.personalized-amenities {
+  margin:10px 0; padding:10px; border:1px solid var(--line); border-radius:12px;
+  background:linear-gradient(130deg,#f4f8f1,#fffefa);
+}
+.personalized-amenities > strong { display:block; margin-bottom:7px; font-size:13px; }
+.personalized-amenities form { display:flex; gap:6px; }
+.personalized-amenities input { flex:1; min-width:0; padding:8px 10px; border:1px solid var(--line); border-radius:9px; background:white; }
+.personalized-amenities form button,.personalized-suggestions button,.personalized-results button {
+  padding:7px 10px; border:0; border-radius:8px; color:var(--green); background:var(--green-soft);
+}
+.personalized-suggestions { display:flex; gap:5px; flex-wrap:wrap; margin-top:7px; }
+.personalized-suggestions button { font-size:11px; }
+.personalized-amenities > small { display:block; margin-top:7px; color:var(--muted); line-height:1.45; }
+.personalized-amenities > p { margin:6px 0 0; color:var(--muted); font-size:12px; }
+.personalized-results { display:grid; gap:6px; padding:0; margin:8px 0 0; list-style:none; }
+.personalized-results li { display:flex; align-items:center; gap:8px; padding:7px; border-radius:9px; background:white; }
+.personalized-results img { width:48px; height:48px; object-fit:cover; border-radius:7px; }
+.personalized-results li > div { flex:1; min-width:0; }
+.personalized-results li strong,.personalized-results li small { display:block; overflow:hidden; text-overflow:ellipsis; }
+.personalized-results li small { color:var(--muted); font-size:11px; white-space:nowrap; margin-top:3px; }
+.personalized-results a { white-space:nowrap; color:var(--green); font-size:12px; }
 .life-groups {
   display: grid;
   grid-template-columns: repeat(2,minmax(0,1fr));

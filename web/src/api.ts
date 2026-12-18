@@ -31,7 +31,9 @@ async function postJson<T>(
   });
 
   if (!response.ok) {
-    const message = await response.text();
+    const body = await response.json().catch(() => null);
+    const message = typeof body?.detail === "string" ? body.detail
+      : typeof body?.message === "string" ? body.message : `请求失败（${response.status}）`;
     throw new Error(message || `请求失败（${response.status}）`);
   }
 
@@ -80,4 +82,55 @@ export async function reevaluateComparison(
     : met === 0 ? (two ? "both_not_met" : "none_meet")
     : met === result.homes.length ? (two ? "both_meet" : "all_meet") : "some_meet";
   return result;
+}
+
+export interface NearbyMCPPlace {
+  id: string;
+  name: string;
+  address: string;
+  type: string;
+  photo: string[];
+  rating?: string;
+  openingHours?: string;
+  cost?: string;
+  businessArea?: string;
+  location: { lng: number; lat: number };
+  distance: number;
+  source?: string;
+}
+
+export interface ViewingPlan {
+  stops: { name: string; poiId: string }[];
+  legs: { from: string; to: string; duration: number | null; distance: number | null; geometry: [number, number][] | null }[];
+  totalDuration: number;
+  totalDistance: number;
+}
+
+export async function searchAMapAround(
+  keywords: string, location: { lng: number; lat: number }, radius = 1000,
+): Promise<{ results: NearbyMCPPlace[] }> {
+  return postJson("/api/v1/amap/around", { keywords, ...location, radius }, AbortSignal.timeout(45000));
+}
+
+export async function fetchAMapDetail(poiId: string): Promise<Partial<NearbyMCPPlace>> {
+  return postJson("/api/v1/amap/detail", { poiId }, AbortSignal.timeout(20000));
+}
+
+export async function createAMapPersonalMap(
+  points: { poiId: string; name: string; lng: number; lat: number }[],
+): Promise<{ url: string }> {
+  return postJson("/api/v1/amap/personal-map", { points }, AbortSignal.timeout(20000));
+}
+
+export async function createAMapNavigation(
+  location: { lng: number; lat: number },
+): Promise<{ url: string }> {
+  return postJson("/api/v1/amap/navigate", location, AbortSignal.timeout(20000));
+}
+
+export async function planAMapViewing(
+  origin: { lng: number; lat: number },
+  destinations: { poiId: string; name: string; lng: number; lat: number }[],
+): Promise<ViewingPlan> {
+  return postJson("/api/v1/amap/viewing-plan", { origin, destinations }, AbortSignal.timeout(90000));
 }
