@@ -21,17 +21,18 @@ def start():
     root = Path(sys.executable if frozen else __file__).resolve().parent
     dist = Path(__file__).parent / "dist" if frozen else root.parent / "web" / "dist"
     config = root / ".env"
-    if not config.exists():
-        print("Missing .env. Copy .env.example to .env next to the launcher and configure your keys.")
-        if not args.no_browser:
-            input("Press Enter to exit.")
-        return 2
-    load_dotenv(config, interpolate=False)
-    if not all(os.getenv(k, "").strip() for k in ("AMAP_JS_API_KEY", "AMAP_SECURITY_JS_CODE")):
-        print("AMap keys are missing. Configure .env and restart.")
+    tour = Path(__file__).parent / "tour" if frozen else root.parent / "submission" / "tour"
+    if config.is_file():
+        load_dotenv(config, interpolate=False)
+    online = all(os.getenv(k, "").strip() for k in ("AMAP_JS_API_KEY", "AMAP_SECURITY_JS_CODE"))
+    entry = "/?economy=1" if online else "/tour/"
+    if not online:
+        print("Offline tour. For live queries configure .env next to LiveMap.exe and restart.")
+    print(f"Open http://127.0.0.1:{args.port}{entry}  |  Ctrl+C to stop", flush=True)
     from app.main import app
 
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1"])
+    app.mount("/tour", StaticFiles(directory=tour, html=True))
     app.mount("/", StaticFiles(directory=dist, html=True))
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=args.port,
                                            access_log=False, ws="none", loop="asyncio", http="h11"))
@@ -39,7 +40,7 @@ def start():
     def open_page():
         for _ in range(100):
             if server.started:
-                webbrowser.open(f"http://127.0.0.1:{args.port}/?economy=1")
+                webbrowser.open(f"http://127.0.0.1:{args.port}{entry}")
                 return
             threading.Event().wait(.1)
 

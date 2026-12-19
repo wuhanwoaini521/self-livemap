@@ -4,21 +4,109 @@
 
 选择城市和工作地，设置通勤、步行与生活配套条件，再按批筛选附近小区。候选来自高德住宅地点，不含在售、在租或价格信息。
 
-## 本地运行
+## 2026 高德探图者计划 V2 参赛版本
 
-在结果页点击工作地左侧的「首页」或桌面左上角的「住这儿」，可清空本轮选房、双人路线和对比，恢复默认条件。浏览器收藏与最近搜索保留。只想换工作地时可点「更换」。
+答辩时请下载 [Windows 免安装参赛包](submission/LiveMap-Windows.zip)，完整解压后双击 `LiveMap.exe`。该文件与正式上传的 `LiveMap-Preview.zip` 内容完全相同，仅更改文件名以区别于仓库中的通用版。未配置服务凭据时默认打开离线导览。
 
-需要 Python 3.13、`uv`、Node.js 22.12 或更高版本，以及 `pnpm`。
+- 归档标签为 `contest-v2-20261219`。可使用 `git switch --detach contest-v2-20261219` 查看对应代码。
+- [作品方案](submission/LiveMap-B.pdf) · [演示录屏](submission/LiveMap-Demo.mp4) · [安装说明](submission/安装说明.md)
+- Windows 参赛包 SHA-256 为 `88ee69984081bf8f825725d43d4831aef1e26dc040cb1168d13e45632f6e3f2a`。
 
-1. 在终端一启动 API：`cd api`，执行 `uv sync --frozen`，将 `.env.example` 复制为 `.env`，再执行 `uv run uvicorn app.main:app --reload --env-file .env`。默认 `DATA_MODE=demo` 可运行规则示例和模拟验收。真实地图需在 `.env` 填好 `AMAP_JS_API_KEY`、`AMAP_SECURITY_JS_CODE` 并允许本机地址，模型配置见下文。
-2. 在终端二启动页面：`cd web`，执行 `pnpm install --frozen-lockfile`，再执行 `pnpm dev`。
-3. 打开 Vite 输出的本地地址。Vite 会把 `/api` 请求代理到 `http://127.0.0.1:8000`。
+## 选择体验方式
+
+| 目标 | 入口 | 环境 |
+|---|---|---|
+| 看五步实录、切换双人选房偏好 | 完整解压后双击 `index.html` | 现代浏览器，离线可用 |
+| Windows 免安装运行 | 提交版 ZIP 根目录的 `LiveMap.exe` | Windows x64，无需安装 Python、Node.js 或 uv |
+| 使用预构建网页和带口令的 API | 按下文启动 `app.showcase` | Python 3.13、uv，无需 Node.js |
+
+请先完整解压到可写文件夹，不要在压缩包内直接启动。离线导览展示录制时的真实高德结果，偏好切换使用固定样本，不发起实时查询。可实时操作的应用需联网并使用自己的服务凭据。没有密钥时可先看导览，或配合另交的 3 分 30 秒录屏查看全过程。
+
+## Windows 免安装启动
+
+1. 双击根目录 `LiveMap.exe`，保留终端窗口。首次启动会解包，请等浏览器打开。此版本只监听本机，不需要账号或服务器。
+2. 未配置高德时默认打开 [离线导览](http://127.0.0.1:8010/tour/)。可在“双人通勤”比较两种方案，点击截图放大。直接打开根目录 `index.html` 也能浏览。
+3. 要用实时地图，先按 Ctrl+C 停止程序。把 **与 EXE 同目录** 的 `.env.example` 复制成 `.env`，用文本编辑器按下表填写并保存为 UTF-8。确认文件名没有多余的 `.txt` 后缀。
+4. 重新双击程序。高德 JS 配置齐全时自动打开 [实时应用](http://127.0.0.1:8010/?economy=1)。默认按需查询配套，减少调用。若页面没有自动打开，可手动访问终端显示的网址。
+5. 用完在终端按 Ctrl+C 退出。端口冲突时在解压目录的 PowerShell 运行 `.\LiveMap.exe --port 8011`。如果设备策略不允许运行此程序，请用离线导览或下方 Python 方式，无需关闭系统保护。
+
+## 实时功能配置
+
+| 功能 | 填写项 | 说明 |
+|---|---|---|
+| 地图、地点搜索、普通通勤 | `AMAP_JS_API_KEY`、`AMAP_SECURITY_JS_CODE` | 在高德控制台申请同一 Web 端 JS 应用的 Key 和安全密钥，允许实际访问的本机域名 |
+| 个性化周边、看房规划、分享和导航 | `AMAP_WEBSERVICE_KEY` | 另用 Web 服务类型 Key，不能复用浏览器 Key |
+| AI 解析与解读 | `AI_CHAT_URL`、`AI_MODEL`、`AI_API_KEY` | 使用已获授权的兼容 Chat Completions 的 HTTPS 接口，填写完整请求地址、模型名与对应密钥。更换供应商时三项一起改。无模型时仍可手动筛选 |
+| 示例规则 | `DATA_MODE=demo` | 保留默认值。该开关只影响示例对比接口，配置凭据后实时地图与 AI 仍会产生调用 |
+
+不要把真实密钥写进网页、源码或 `.env.example`。不要把自己填过的目录压缩转发。修改配置后重启程序。Windows 免安装版只读 EXE 同目录配置和启动进程的环境变量，已有系统环境变量优先。不要把高德 Web 服务密钥或模型凭据交给他人。
+
+## 用 Python 启动带口令的评委版
+
+适用于没有 EXE 的版本或其他支持 Python 3.13 的系统。使用压缩包自带的 `web/dist`，无需重新构建。先安装 Python 3.13 和 uv。终端进入解压目录，以下命令以 PowerShell 为例。
+
+```powershell
+cd api
+uv --version
+uv sync --frozen --no-dev
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+notepad .env
+```
+
+本方式使用 **api 目录下** 的 `.env`。按上表填入所需配置，另加一行 `SHOWCASE_PASSWORD=`，等号右侧填写自行生成的至少 16 位随机 ASCII 口令。保存后在同一个终端启动。
+
+```powershell
+uv run --no-sync uvicorn app.showcase:app --env-file .env --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+打开 [本地评委版](http://127.0.0.1:8000/)，用户名 `judge`，密码为刚设置的口令。访问 [健康检查](http://127.0.0.1:8000/healthz) 应返回 `{"status":"ok"}`。macOS 或 Linux 可用 `cp -n .env.example .env` 并用本机编辑器填写配置，其余 uv 命令相同。退出按 Ctrl+C。
+
+## 验证与常见问题
+
+- 地图正常时页面显示“高德地图已连接”。若只看到离线导览，检查配置文件目录、文件扩展名和两项 JS 配置。若有底图但搜索失败，检查域名授权、安全密钥和剩余额度。
+- “AI 已就绪”表示已配置，实际可用性需用不含隐私的短句验证。搜索公共地铁站，设置步行上限，核对路线。将两处候选加入对比，再点“规划看房顺序”检查 MCP。
+- 401 时核对评委口令，429 时检查调用频率与剩余额度，502 时检查上游状态或缺失路线，503 时先查配置。启动报端口占用时，请先退出旧进程或更换端口。
+- 安装包保留了两种运行路径，选其中一种即可。所有地址仅供本机使用。
+
+## 从 GitHub 源码启动开发版
+
+仓库内的 [通用 ZIP](submission/LiveMap-Preview.zip) 包含预构建网页、离线导览和 Python 服务。Windows EXE 在本地单独构建。若直接使用源码开发，请准备 Git、Python 3.13、uv、Node.js 22.12 以上及 pnpm。以下示例在 Windows PowerShell 中运行。已有仓库可跳过克隆。
+
+```powershell
+git clone https://github.com/wuhanwoaini521/self-livemap.git
+cd self-livemap
+uv python install 3.13
+node --version
+pnpm --version
+cd api
+uv sync --frozen
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+notepad .env
+```
+
+按上文配置 `api/.env`。开发版不需要 SHOWCASE_PASSWORD。第一个终端保持在 api 目录，启动后端。
+
+```powershell
+uv run --frozen uvicorn app.main:app --reload --env-file .env --host 127.0.0.1 --port 8000 --no-access-log
+```
+
+第二个终端从仓库根目录启动网页。
+
+```powershell
+cd web
+pnpm install --frozen-lockfile
+pnpm dev --host 127.0.0.1 --port 5173 --strictPort
+```
+
+打开 [选房首页](http://127.0.0.1:5173/)。Vite 将 `/api` 和 `/_AMapService` 转发到 8000。后端 [健康检查](http://127.0.0.1:8000/api/v1/health) 应显示 status 为 ok。若有 404，先确认 8000 没有被其他项目或评委版占用。停止时分别在两个终端按 Ctrl+C。
+
+在结果页点击工作地左侧的“首页”或桌面左上角的“住这儿”可重新开始，保留本机收藏和最近搜索。仅需换工作地时点“更换”。
+
+若要从源码启动上面的带口令评委版，在根目录先执行 `pnpm --dir web install --frozen-lockfile` 和 `pnpm --dir web build` 生成网页，再按评委版步骤操作。
 
 API 文档位于 `http://127.0.0.1:8000/docs`。当前页面用高德 JS API 的地点搜索、周边检索、公交、骑行和步行插件获取路线证据，后端 `/api/v1/evaluate` 只执行现有阈值规则，不保存地点或坐标。小区建议来自工作地周边 5 公里内的住宅 POI，按直线距离展示；筛选使用路线规划耗时或步行路程，可以按综合评分、通勤耗时或配套覆盖类别数排序。每类配套从小区 5 公里内的返回结果中取直线距离最近的 3 个地点，选择高德步行规划耗时最短的可用路线。单次路线或配套查询等待上限为 15 秒。时间缺失或端点未确认时，该必选项为“待核实”。
 
-## Windows 本地单文件版
-
-将 LiveMap.exe 旁的 .env.example 复制为 .env，按上节配置自己的密钥，双击启动。默认打开 `http://127.0.0.1:8010/?economy=1`，关闭终端停止服务。端口占用时可执行 `.\LiveMap.exe --port 8011`。程序内含前端和 Python 服务，真实地图和在线模型仍需联网。分享时只发送 EXE 和未填写的配置模板。
+## 从源码构建 Windows 提交包
 
 从源码构建需完成上述依赖安装。在 Windows 项目根目录执行以下 PowerShell 命令。最后一步用独立空配置检查页面和 API，不调用高德。
 
@@ -27,9 +115,10 @@ pnpm --dir web build
 uv pip install --python api/.venv/Scripts/python.exe --target api/.tmp/freezer pyinstaller==6.22.3
 api/.venv/Scripts/python.exe scripts/build_windows.py
 api/.venv/Scripts/python.exe scripts/check_windows.py
+api/.venv/Scripts/python.exe scripts/package_preview.py --windows
 ```
 
-输出在 `api/.tmp/desktop/bin/`。下文旧版预览流程为可选方案，本地运行无需部署服务器。
+程序输出在 `api/.tmp/desktop/bin/`，含 EXE 的参赛包输出在 `submission/待上传/LiveMap-Preview.zip`。不加 --windows 则生成 `submission/LiveMap-Preview.zip` 通用版。
 
 ## 用量与决策工具
 

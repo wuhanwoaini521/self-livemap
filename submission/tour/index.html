@@ -53,6 +53,13 @@ $('#frame').onclick=()=>{$('dialog img').src=$('#frame').src;modal.showModal()};
 $('#frame').onkeydown=e=>{if(e.key==='Enter')$('#frame').click()};
 modal.onclick=()=>modal.close();
 document.onkeydown=e=>{if(!modal.open&&['ArrowLeft','ArrowRight'].includes(e.key))show(step+(e.key==='ArrowRight'?1:-1))};
+if (location.protocol === "http:" && location.pathname === "/tour/") {
+  const link = document.createElement("a");
+  link.href = "/?economy=1";
+  link.textContent = "打开应用（实时地图需配置密钥）";
+  link.style.color = "#135f50";
+  document.querySelector("footer span:last-child").replaceChildren(link);
+}
 show(0)
 </script>
 </html>

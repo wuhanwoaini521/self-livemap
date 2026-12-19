@@ -13,7 +13,6 @@ with tempfile.TemporaryDirectory(dir=build) as directory:
     root = Path(directory)
     binary = root / "LiveMap.exe"
     shutil.copyfile(build / "bin/LiveMap.exe", binary)
-    (root / ".env").write_text("DATA_MODE=demo\n", encoding="utf8")
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -31,6 +30,10 @@ with tempfile.TemporaryDirectory(dir=build) as directory:
                 time.sleep(.25)
         else:
             raise RuntimeError("Launcher timed out")
+        with urlopen(url + "/tour/") as response:
+            assert "离线导览" in response.read().decode()
+        with urlopen(url + "/tour/route.jpg") as response:
+            assert response.read(2) == b"\xff\xd8"
         with urlopen(url + "/") as response:
             assert b'id="root"' in response.read()
         with urlopen(url + "/openapi.json") as response:
