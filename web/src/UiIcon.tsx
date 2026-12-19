@@ -1,3 +1,4 @@
+import { HouseIcon } from "@phosphor-icons/react/dist/csr/House";
 import { PersonSimpleWalkIcon } from "@phosphor-icons/react/dist/csr/PersonSimpleWalk";
 import { BicycleIcon } from "@phosphor-icons/react/dist/csr/Bicycle";
 import { BusIcon } from "@phosphor-icons/react/dist/csr/Bus";
@@ -20,6 +21,7 @@ import { PlusIcon } from "@phosphor-icons/react/dist/csr/Plus";
 import { StarIcon } from "@phosphor-icons/react/dist/csr/Star";
 
 const icons = {
+  home: HouseIcon,
   commute: PersonSimpleWalkIcon,
   walking: PersonSimpleWalkIcon,
   riding: BicycleIcon,

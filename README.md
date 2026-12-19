@@ -6,6 +6,8 @@
 
 ## 本地运行
 
+在结果页点击工作地左侧的「首页」或桌面左上角的「住这儿」，可清空本轮选房、双人路线和对比，恢复默认条件。浏览器收藏与最近搜索保留。只想换工作地时可点「更换」。
+
 需要 Python 3.13、`uv`、Node.js 22.12 或更高版本，以及 `pnpm`。
 
 1. 在终端一启动 API：`cd api`，执行 `uv sync --frozen`，将 `.env.example` 复制为 `.env`，再执行 `uv run uvicorn app.main:app --reload --env-file .env`。默认 `DATA_MODE=demo` 可运行规则示例和模拟验收。真实地图需在 `.env` 填好 `AMAP_JS_API_KEY`、`AMAP_SECURITY_JS_CODE` 并允许本机地址，模型配置见下文。

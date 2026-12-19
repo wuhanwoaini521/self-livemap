@@ -1,6 +1,6 @@
 import { Trial, Budget, Usage, rentLabel, type Quotes } from "./Tools";
 import { UiIcon } from "./UiIcon";
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, type CSSProperties } from "react";
 import { Conclusion, Delta, Trace, measurements, type Baseline, type Intent } from "./Agent";
 import { Drawer, type Snap } from "./Drawer";
 import { travelLabels, type TravelMode, places, type Facility } from "./types";
@@ -134,6 +134,11 @@ function parsePreferences(text: string) {
 }
 
 export function App() {
+  const [session, restart] = useReducer((n: number) => n + 1, 0);
+  return <Workspace key={session} onHome={restart} />;
+}
+
+function Workspace({ onHome }: { onHome: () => void }) {
   const [workplace, setWorkplace] = useState<LocationRef | null>(null);
   const [quotes, setQuotes] = useState<Quotes>({});
   const [budget, setBudget] = useState("");
@@ -657,9 +662,9 @@ export function App() {
     <div className={"app-shell" + (picks.length ? " has-picks" : "")}>
       {new URLSearchParams(window.location.search).get("trial") === "1" && <Trial picks={picks.length}/>}
       <header className="site-header">
-        <span className="brand">
+        <button type="button" className="brand" onClick={onHome} aria-label="住这儿，返回首页">
           <img src="/favicon.svg" width="34" height="34" alt="" />住这儿
-        </span>
+        </button>
         <h1>基于高德地图的 AI 空间选房决策助手</h1>
       </header>
       <main id="top" className="page-content">
@@ -680,7 +685,10 @@ export function App() {
               activeScenario={activeScenario}
             >
               {workplace && <div className="context-location" data-testid="recommendation-summary">
-                <Icon name="map" /><strong title={workplace.label}>{workplace.label}</strong>
+                <button type="button" className="home-link" aria-label="返回首页" onClick={onHome}>
+                  <UiIcon name="home" />首页
+                </button>
+                <strong title={workplace.label}>{workplace.label}</strong>
                 <button aria-label="更换工作地" disabled={calculating || evaluating} onClick={() => updateWorkplace(null)}>更换</button>
               </div>}
               <div className="workbench-toolbar">

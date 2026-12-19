@@ -805,6 +805,23 @@ try {
   await btn("撤回推演").click();
   await page.locator(".gain-panel summary").waitFor();
   assert.deepEqual(await page.evaluate(()=>[window.routeCalls,window.amenityCalls]),previousCalls);
+  await showTab("决策工具");
+  const favorites = await page.evaluate(() => localStorage.getItem("livemap.favorites.v1"));
+  await btn("返回首页").click();
+  await page.locator("#workplace-search").waitFor();
+  assert.equal(await page.locator(".result-card,.pair,.compare-bar,.context-location").count(), 0);
+  assert.equal(await page.evaluate(() => localStorage.getItem("livemap.favorites.v1")), favorites);
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.locator("#workplace-search").fill("合成园区测试工作地点");
+    await btn("搜索工作地").click();
+    await page.locator(".place-results button").first().click();
+    await btn("返回首页").waitFor();
+    assert.ok(await page.locator(".context-location").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await btn(width === 1280 ? "住这儿，返回首页" : "返回首页").click();
+    await page.locator("#workplace-search").waitFor();
+    assert.equal(await page.locator("#workplace-search").inputValue(), "");
+  }
   await page.setViewportSize({ width:320, height:720 });
   await page.route("**/api/v1/ai/status", route => route.fulfill({json:{enabled:false}}));
   await page.goto(new URL("/?trial=1&economy=1",page.url()).href);

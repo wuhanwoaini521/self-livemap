@@ -6,7 +6,7 @@
   display:flex; flex-direction:column; background:var(--canvas); color:var(--ink);
 }
 .app-shell .site-header { position:static; height:46px; min-height:46px; padding:0 20px; gap:14px; background:#f7f5ef; }
-.site-header .brand { font-size:20px; }
+.site-header button.brand { font-size:20px; font-weight:780; border:0; padding:0; background:transparent; cursor:pointer; }
 .site-header .brand img { width:28px; height:28px; }
 .site-header h1 { font-size:14px; color:var(--muted); font-weight:500; padding-left:14px; border-left:1px solid #ced7cb; }
 .app-shell .page-content,.page-content .comparison-workspace {
@@ -27,6 +27,13 @@
 .context-location { font-size:14px; }
 .context-location strong { flex:1; }
 .context-location button { border:0; background:var(--green-soft); color:var(--green); border-radius:8px; padding:6px 9px; }
+.context-location button.home-link {
+  display:inline-flex; align-items:center; gap:4px; flex:none; white-space:nowrap;
+  margin:0; padding:0 10px 0 2px; min-height:34px; background:transparent;
+  border-radius:0; border-right:1px solid var(--line); font-weight:650; cursor:pointer;
+}
+.context-location button.home-link:hover, .site-header button.brand:hover { text-decoration:underline; }
+.context-location strong { min-width:0; }
 .location-picker .workbench-toolbar,.workbench-actions,.workbench-actions > div:first-child { display:contents; }
 .workbench-control-row { order:1; flex-wrap:nowrap; align-items:center; gap:8px 12px; }
 .workbench-control-row :is(strong,.workbench-time > span) { display:none; }
@@ -1549,6 +1556,22 @@
   white-space: nowrap;
 }
 .quick-start-row .ui-bulb { color: var(--warning); }
+@media (min-width: 900px) {
+  .decision-scroll:has(.start-panel) > .candidate-slot { margin-top: 22px; }
+  .decision-scroll .start-panel h2 { font-size: clamp(22px, 2.2vw, 27px); margin: 8px 0 10px; }
+  .decision-scroll .start-action { margin-top: 18px; gap: 12px; }
+  .candidate-slot .quick-start-row { gap: 18px; }
+  .quick-start-row :is(.scenario-row, .shortcut-places) { gap: 10px 8px; }
+  .quick-start-row :is(.scenario-row, .shortcut-places) > span { flex-basis: 100%; justify-content: flex-start; }
+  .quick-start-row .shortcut-places { position: relative; }
+  .candidate-slot .quick-start-row .shortcut-places button.clear-history {
+    position: absolute; right: 0; top: -6px; min-height: 28px; height: 28px;
+    padding: 0 4px; background: transparent; border: 0; color: var(--muted);
+  }
+  .quick-start-row .shortcut-places button[title] { flex: 0 1 auto; min-width: 0; max-width: 46%; }
+  .quick-start-row .shortcut-places button[title] span { overflow: hidden; text-overflow: ellipsis; }
+  .decision-scroll:has(.start-panel) > .try-say { margin-top: 18px; }
+}
 .quick-start-row .scenario-row button {
   display: inline-flex;
   align-items: center;
