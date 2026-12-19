@@ -11,6 +11,7 @@ interface Props {
   inset: number;
   scene: MapScene;
   onPick: (id: string) => void;
+  onDetails?: (id: string) => void;
   onStatusChange: (status: AMapStatus) => void;
   hideNotice?: boolean;
 }
@@ -49,7 +50,7 @@ function markerClass(marker: MapSceneMarker): string {
   return `amap-location-pin amap-location-pin-candidate-${(marker.candidateIndex ?? 0) % CANDIDATE_COLORS.length}`;
 }
 
-function createMarkerInfo(marker: MapSceneMarker, pick: Props["onPick"]) {
+function createMarkerInfo(marker: MapSceneMarker, pick: Props["onPick"], openDetails?: (id: string) => void) {
   const content = document.createElement("div");
   content.className = "map-marker-info";
   const badge = document.createElement("small");
@@ -64,6 +65,8 @@ function createMarkerInfo(marker: MapSceneMarker, pick: Props["onPick"]) {
     content.append(line);
   }
   if (marker.homeId && marker.active !== undefined) {
+    const actions = document.createElement("div");
+    actions.className = "map-info-actions";
     const action = document.createElement("button");
     action.type = "button";
     action.textContent = "查看该小区路线";
@@ -71,7 +74,19 @@ function createMarkerInfo(marker: MapSceneMarker, pick: Props["onPick"]) {
       event.stopPropagation();
       pick(marker.homeId!);
     };
-    content.append(action);
+    actions.append(action);
+    if (openDetails) {
+      const nearby = document.createElement("button");
+      nearby.type = "button";
+      nearby.className = "map-info-nearby";
+      nearby.textContent = "周边配套";
+      nearby.onclick = event => {
+        event.stopPropagation();
+        openDetails(marker.homeId!);
+      };
+      actions.append(nearby);
+    }
+    content.append(actions);
   }
   return content;
 }
@@ -233,7 +248,7 @@ function createOverlays(
 const MAP_UNAVAILABLE_TITLE = "地图暂时加载不出来";
 const MAP_UNAVAILABLE_DETAIL = "请检查网络后刷新页面。你可以先描述选房需求，或稍后再试。";
 
-function MapNotice({ status, hasMarkers, hasRoutes, hasRouteEvidence }: { status: AMapStatus; hasMarkers: boolean; hasRoutes: boolean; hasRouteEvidence: boolean }) {
+function MapNotice({ status, hasMarkers, hasRoutes, hasRouteEvidence, compact }: { status: AMapStatus; hasMarkers: boolean; hasRoutes: boolean; hasRouteEvidence: boolean; compact?: boolean }) {
   if (status === "ready" && (hasRoutes || !hasRouteEvidence)) return null;
 
   const content = (() => {
@@ -255,6 +270,13 @@ function MapNotice({ status, hasMarkers, hasRoutes, hasRouteEvidence }: { status
     ? "开发者：地图配置未启用"
     : status === "error" ? "开发者：地图脚本加载或初始化失败" : undefined;
 
+  if (compact) return (
+    <div className={"map-empty map-empty-pill" + (status === "ready" && hasMarkers ? " no-geometry" : "")} role="status" title={devHint}>
+      <h3>{content.title}</h3>
+      <p>{content.detail}</p>
+    </div>
+  );
+
   return (
     <div className={"map-empty" + (status === "ready" && hasMarkers ? " no-geometry" : "")} role="status" title={devHint}>
       {!hasMarkers && <img src="/favicon.svg" width="42" height="42" alt="" />}
@@ -264,9 +286,11 @@ function MapNotice({ status, hasMarkers, hasRoutes, hasRouteEvidence }: { status
   );
 }
 
-export function AmapCanvas({ scene, inset, onStatusChange, onPick, hideNotice = false }: Props) {
+export function AmapCanvas({ scene, inset, onStatusChange, onPick, onDetails, hideNotice = false }: Props) {
   const pick = useRef(onPick);
+  const details = useRef(onDetails);
   useEffect(() => { pick.current = onPick; }, [onPick]);
+  useEffect(() => { details.current = onDetails; }, [onDetails]);
   const hostRef = useRef<HTMLDivElement>(null);
   const fittedScene = useRef("");
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -358,7 +382,7 @@ export function AmapCanvas({ scene, inset, onStatusChange, onPick, hideNotice = 
     if (!mapState || status !== "ready" || !size.width || !size.height) return;
     const infoWindow = new mapState.sdk.InfoWindow({ isCustom: false, autoMove: true, offset: [0, -24] });
     const { overlays, fitOverlays } = createOverlays(mapState.sdk, scene, (marker, coordinate) => {
-      infoWindow.setContent(createMarkerInfo(marker, id => pick.current(id)));
+      infoWindow.setContent(createMarkerInfo(marker, id => pick.current(id), id => details.current?.(id)));
       infoWindow.open(mapState.map, coordinate);
     });
     mapState.map.clearMap();
@@ -405,7 +429,7 @@ export function AmapCanvas({ scene, inset, onStatusChange, onPick, hideNotice = 
   return (
     <div className="amap-canvas">
       <div ref={hostRef} className="amap-map-host" aria-label="高德地图底图" />
-      {!hideNotice && <MapNotice status={status} hasMarkers={hasMarkers} hasRoutes={hasRoutes} hasRouteEvidence={scene.routeOptions.length > 0} />}
+      {!hideNotice && <MapNotice status={status} compact={!!inset} hasMarkers={hasMarkers} hasRoutes={hasRoutes} hasRouteEvidence={scene.routeOptions.length > 0} />}
     </div>
   );
 }

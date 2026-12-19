@@ -1,26 +1,47 @@
 :root {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-  color: #293f35;
-  background: #f7f5ef;
+  color: var(--ink);
+  background: var(--canvas);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
-  --canvas: #f7f5ef;
-  --panel: #fffefa;
-  --paper: #fff;
-  --ink: #293f35;
-  --muted: #686f64;
-  --line: #e3e3d8;
-  --line-strong: #d7dbcf;
-  --green: #366550;
-  --green-soft: #e8f0e7;
-  --orange: #c16c49;
-  --orange-soft: #f7ede7;
-  --warning: #86683a;
-  --warning-soft: #f3eedf;
-  --neutral-soft: #f1f0eb;
-  --map-bg: #eceee8;
-  --map-park: #dee3d5;
+  /* Shared visual palette sampled from the reference design. */
+  --green: #1c6050;
+  --green-deep: #14352c;
+  --green-soft: #edf5ee;
+  --green-line: #cfe3d4;
+  --cream: #faf8f2;
+  --control: #ffffff;
+  --control-ink: #2b3a34;
+  --warn-bg: #fdf3e0;
+  --warn-line: #f0dfba;
+  --warn-ink: #6b5a33;
+  --dash-green: #b9d6c2;
+  --handle: #c3cbc4;
+  --spark: #efcf86;
+  --shadow-sm: 0 2px 10px rgb(20 53 44 / 8%);
+  --shadow-md: 0 6px 20px rgb(20 53 44 / 12%);
+  --sheet-shadow: 0 -6px 24px rgb(20 53 44 / 12%);
+  --action-shadow: 0 4px 12px rgb(28 96 80 / 22%);
+  --on-primary: #ffffff;
+  --float: 0 2px 10px rgb(20 53 44 / 8%);
+  --radius-control: 14px;
+  --radius-card: 16px;
+  --canvas: #f2f0e8;
+  --panel: #faf8f2;
+  --paper: #ffffff;
+  --ink: #2b3a34;
+  --title: #14352c;
+  --muted: #65776d;
+  --line: #dde5dc;
+  --line-strong: #cfdcd2;
+  --orange: #b6663f;
+  --orange-soft: #f8ece4;
+  --warning: #6b5a33;
+  --warning-soft: #fdf3e0;
+  --neutral-soft: #f1f3ee;
+  --map-bg: #e9ede7;
+  --map-park: #dbe3d6;
   --map-note: #ece3bd;
 }
 
@@ -53,11 +74,17 @@ select {
 
 button:focus-visible,
 a:focus-visible,
+summary:focus-visible {
+  outline: 2px solid rgb(23 101 79 / 42%);
+  outline-offset: 2px;
+}
+
 input:focus-visible,
 select:focus-visible,
-summary:focus-visible {
-  outline: 3px solid rgb(54 101 80 / 38%);
-  outline-offset: 3px;
+textarea:focus-visible {
+  outline: none;
+  border-color: var(--green);
+  box-shadow: 0 0 0 4px rgb(23 101 79 / 15%);
 }
 
 button:disabled {
@@ -781,7 +808,7 @@ button:disabled {
   font-family: inherit;
   cursor: pointer;
 }
-.amap-location-pin:focus-visible { outline:3px solid #f4b942; outline-offset:2px; }
+.amap-location-pin:focus-visible { outline:2px solid rgb(23 101 79 / 52%); outline-offset:2px; box-shadow: 0 0 0 4px #fffefa; }
 .map-marker-info { display:grid; gap:5px; min-width:170px; max-width:250px; padding:3px; color:var(--ink); }
 .map-marker-info > small { color:var(--green); font-size:11px; font-weight:700; }
 .map-marker-info > strong { font-size:14px; }
@@ -1736,7 +1763,7 @@ button:disabled {
 .area-select-grid select:focus-visible,
 .place-search-row input:focus-visible {
   border-color: var(--green);
-  box-shadow: 0 0 0 3px rgb(54 101 80 / 14%);
+  box-shadow: 0 0 0 4px rgb(23 101 79 / 15%);
 }
 
 .area-select-grid select:disabled,
@@ -1937,7 +1964,7 @@ button:disabled {
 
 .recommendation-run-button:focus-visible,
 .recommendation-list button:focus-visible {
-  outline: 2px solid var(--green);
+  outline: 2px solid rgb(23 101 79 / 42%);
   outline-offset: 2px;
 }
 
@@ -1974,6 +2001,7 @@ button:disabled {
   border-color: var(--green);
   background: #f5f8f6;
   outline: none;
+  box-shadow: 0 0 0 3px rgb(23 101 79 / 14%);
 }
 
 .place-results strong,
@@ -2466,15 +2494,7 @@ button:disabled {
 
 /* Neighborhood search */
 :root {
-  --ink: #193e37;
-  --green: #17654f;
-  --green-soft: #e3f3e9;
-  --muted: #5d716a;
-  --line: #dde5dc;
-  --line-strong: #d4dfd6;
-  --neutral-soft: #f0f4ee;
-  --panel: #fffefa;
-  background: #f4f5ef;
+  background: var(--canvas);
   color: var(--ink);
   font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
 }
@@ -2599,7 +2619,7 @@ button, select, input, textarea { font-family: inherit; }
   border-radius: 12px;
   gap: 4px;
 }
-.search-line:focus-within { border-color: var(--green); box-shadow: 0 0 0 3px var(--green-soft); }
+.search-line:focus-within { border-color: var(--green); box-shadow: 0 0 0 4px rgb(23 101 79 / 14%); }
 .search-line input { flex: 1; width: 0; min-width: 0; height: 38px; border: none; outline: none; padding: 0; font-size: 15px; }
 .search-line button, .search-terms button, .work-tags button, .entry-head button, .criteria-line button,
 .rule-row > button, .presets button {
@@ -2765,6 +2785,7 @@ button, select, input, textarea { font-family: inherit; }
 .result-card { padding:13px 15px; border-radius:13px; box-shadow:0 3px 14px #23392b0a; transition:transform .18s ease,box-shadow .18s ease,border-color .18s ease; }
 .result-card[data-map-selected=true] { border-color:#4c866e; box-shadow:0 0 0 2px #4c866e18,0 6px 18px #23392b11; }
 .result-card:hover,.result-card:focus-within,.result-card:focus-visible { transform:translateY(-1px); border-color:#4c866e; box-shadow:0 0 0 2px #4c866e18,0 6px 18px #23392b11; outline:none; }
+.result-card:focus-visible { border-color: var(--green); box-shadow: 0 0 0 4px rgb(23 101 79 / 15%), 0 6px 18px #23392b11; }
 .result-heading { flex-wrap:nowrap; align-items:center; gap:8px; }
 .result-heading h3 { flex:1 1 auto; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .result-letter { display:grid; place-items:center; width:24px; height:24px; flex:none; border-radius:50%; background:#edf3ef; color:var(--green); font-weight:700; font-size:13px; }

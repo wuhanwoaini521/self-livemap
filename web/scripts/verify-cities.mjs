@@ -34,6 +34,7 @@ try {
     const valid = result.evidence.filter(e=>e.source==="amap" && !e.errorCode && e.durationSec!=null);
     console.log(city,{homes:result.homes.length, routes:valid.length, verified:valid.filter(e=>e.origin.entranceConfirmed && e.destination.entranceConfirmed).length, search:search-before});
     assert.ok(valid.length);
+    await page.getByRole("tab", { name: "决策工具", exact: true }).click();
     await page.locator(".report-trigger").waitFor();
     const calls = [search,route];
     await page.locator(".report-trigger").click();

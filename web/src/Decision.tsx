@@ -234,7 +234,7 @@ export function PlanHistory({ plan, restore, describe }: {
     return () => window.clearTimeout(timer);
   }, [key]);
   const active = saved.some(p => JSON.stringify(p) === key);
-  return <details className="quick-input decision">
+  return <details className="quick-input decision tool-card">
     <summary>收藏与历史方案</summary>
     <p>收藏保存在本机浏览器，历史仅本页有效。最多各 8 组，不保存地址。恢复时新增配套或切换通勤方式会重新规划。</p>
     <button onClick={() => save(active ? saved.filter(p => JSON.stringify(p) !== key) : add(saved))}> {active ? "取消收藏" : "收藏当前方案"}</button>

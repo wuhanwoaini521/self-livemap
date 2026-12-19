@@ -25,6 +25,18 @@ await page.route("**/api/v1/ai/interpret", route => {
 await page.route("**/api/v1/map-config", route => route.fulfill({
   json: { enabled: true, key: "synthetic", servicePath: "/fixture" },
 }));
+await page.route("**/api/v1/amap/viewing-plan", route => {
+  const body = route.request().postDataJSON();
+  const stops = body.destinations.map(destination => ({ name: destination.name, poiId: destination.poiId }));
+  const legs = body.destinations.map((destination, index) => ({
+    from: index ? body.destinations[index - 1].name : "工作地",
+    to: destination.name,
+    duration: index === 0 ? 480 : null,
+    distance: index === 0 ? 600 : null,
+    geometry: null,
+  }));
+  return route.fulfill({ json: { stops, legs, totalDuration: 480, totalDistance: 600 } });
+});
 await page.addInitScript(() => {
   window.routeCalls = 0;
   window.amenityCalls = 0;
@@ -34,6 +46,16 @@ await page.addInitScript(() => {
   class Empty {}
   class Marker { constructor(options) { this.options = options; window.markerOptions.push(options); } }
   class Polyline { constructor(options) { window.polylineOptions.push(options); } }
+  class InfoWindow {
+    constructor(options) { this.options = options; this.content = null; }
+    setContent(node) { this.content = node; }
+    open(map) {
+      if (!this.content) return;
+      this.content.classList.add("mock-info-window");
+      map.host.append(this.content);
+    }
+    close() { this.content?.remove(); }
+  }
   const poi = (name, index) => ({
     name, type: "商务住宅;住宅小区", cityname: "合成城市", citycode: "000", id: name,
     location: new Point(index, 1), distance: index * 10,
@@ -56,7 +78,7 @@ await page.addInitScript(() => {
         window.circles = overlays.filter(item => item.circle).map(item => item.circle);
         window.fittedLabels = overlays.filter(item => item instanceof Marker).map(item => item.options.title); }
     },
-    Scale: Empty, ToolBar: Empty, Marker, Circle: class { constructor(options) { this.circle = options; } }, Polyline, LngLat: Point,
+    Scale: Empty, ToolBar: Empty, Marker, InfoWindow, Circle: class { constructor(options) { this.circle = options; } }, Polyline, LngLat: Point,
     PlaceSearch: class {
       search(name, done) { done("complete", { pois: [poi(name, name === "新工作地" ? 11 : name === "合成创意园" ? 10.005 : 10)] }); }
       searchNearBy(name, point, radius, done) {
@@ -99,6 +121,7 @@ await page.addInitScript(() => {
 
 const btn = name => page.getByRole("button", { name, exact: typeof name === "string" });
 const ready = text => page.getByText(text, { exact: true }).first().waitFor();
+const showTab = name => page.getByRole("tab", { name, exact: true }).click();
 try {
   await page.goto(process.env.BASE_URL ?? "http://127.0.0.1:5173");
   await page.locator('.location-picker[data-search-status="ready"]').waitFor();
@@ -110,17 +133,28 @@ try {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     assert.equal(await page.locator(".location-picker").getAttribute("data-has-workplace"), "false");
     assert.equal(await page.getByPlaceholder("输入公司、园区或地铁站").isVisible(), true);
-    assert.equal(await page.locator(".workbench-toolbar .ai-entry").count(), 0, "top bar AI entry should be hidden before a workplace is chosen");
+    const topAiButton = page.locator(".workbench-toolbar .ai-entry");
+    assert.equal(await topAiButton.isVisible(), true, "top bar AI entry should exist before a workplace is chosen");
+    assert.match(await topAiButton.innerText(), /AI 选房/);
     const startAiButton = page.locator(".start-panel .start-action button");
     assert.equal(await startAiButton.isVisible(), true);
     assert.match(await startAiButton.innerText(), /描述我的选房需求/);
     assert.equal(await page.locator(".start-steps li").count(), 3, "start panel should explain the three steps");
     await page.getByText("高德小区与路线估算，不含房源和价格。").waitFor();
-    assert.equal(await page.locator(".workbench-control-row").count(), 0);
-    assert.equal(await page.getByRole("button", { name: /权重/ }).count(), 0);
-    assert.equal(await page.getByLabel("通勤方式").count(), 0);
-    assert.equal(await page.getByLabel("通勤上限").count(), 0);
-    assert.equal(await page.getByRole("button", { name: /修改筛选/ }).count(), 0);
+    assert.equal(await page.locator(".workbench-control-row").isVisible(), true, "control row should be visible before a workplace is chosen");
+    if (width < 900) {
+      assert.equal(await page.getByRole("button", { name: /权重/ }).isVisible(), true);
+      assert.equal(await page.locator('.workbench-control-row select[aria-label="通勤方式"]').isVisible(), true);
+      assert.equal(await page.locator('.workbench-control-row select[aria-label="通勤上限"]').isVisible(), true);
+      assert.equal(await page.getByRole("button", { name: /修改筛选/ }).isVisible(), true);
+      assert.equal(await page.locator(".try-say").isVisible(), true, "try-say bar should be visible in the mobile start drawer");
+      assert.match(await page.locator(".try-say").innerText(), /试着说/);
+      assert.equal(await page.locator(".quick-start-row .scenario-row").isVisible(), true);
+      assert.equal(await page.locator(".quick-start-row .shortcut-places").isVisible(), true);
+      assert.equal(await page.locator(".quick-start-row .fallback-links").isVisible(), true);
+      const invitation = await page.locator(".map-invitation").innerText();
+      assert.match(invitation, /请输入或选择工作地开始日常通勤对比/);
+    }
     if (width >= 900) {
       const slogan = await page.locator(".start-panel > p").first().innerText();
       assert.equal(slogan.startsWith("0"), false, `desktop start slogan should not begin with 0: ${slogan}`);
@@ -133,7 +167,7 @@ try {
         const scroll = node.querySelector(".decision-scroll");
         return scroll.scrollHeight <= scroll.clientHeight + 1;
       }), "start sheet should fit its content");
-      assert.ok(sheet.height < 425, "start sheet should stay compact");
+      assert.ok(sheet.height < 540, "start sheet should stay compact");
       assert.equal(await page.locator(".start-steps").isVisible(), false);
       assert.equal(await page.locator(".request-example").count(), 0);
       await page.locator(".map-invitation").waitFor();
@@ -141,38 +175,208 @@ try {
       assert.ok(badge && badge.y + badge.height < sheet.y);
       assert.equal(await page.locator(".model-ready").count(), 1);
       assert.ok(await page.locator(".quick-start-row .scenario-row").evaluate(node =>
-        node.scrollWidth <= node.clientWidth &&
         [...node.querySelectorAll("button")].every(button => {
           const box = button.getBoundingClientRect();
           return box.width > 0 && box.left >= 0 && box.right <= innerWidth;
-        })));
+        }) &&
+        getComputedStyle(node).flexWrap === "nowrap"));
       if (width === 360 || width === 390) {
         const scenarioLayout = await page.locator(".quick-start-row .scenario-row").evaluate(node => {
           const buttons = [...node.querySelectorAll("button")];
           const rects = buttons.map(button => button.getBoundingClientRect());
           const styles = buttons.map(button => getComputedStyle(button));
+          const row = node.getBoundingClientRect();
+          const label = node.firstElementChild.getBoundingClientRect();
           return {
             count: buttons.length,
-            equalWidths: Math.max(...rects.map(r => r.width)) - Math.min(...rects.map(r => r.width)) <= 1.5,
             minHeight: Math.min(...rects.map(r => r.height)),
+            maxHeight: Math.max(...rects.map(r => r.height)),
             minFont: Math.min(...styles.map(style => parseFloat(style.fontSize))),
-            gaps: rects.slice(1).map((rect, index) => rect.left - rects[index].right),
-            overflow: node.scrollWidth > node.clientWidth || buttons.some(button => button.scrollWidth > button.clientWidth + 1),
-            inside: rects.every(rect => rect.left >= 0 && rect.right <= innerWidth),
+            backgrounds: styles.map(style => style.backgroundColor),
+            borders: styles.map(style => style.borderTopColor),
+            radii: styles.map(style => parseFloat(style.borderTopLeftRadius)),
+            justify: getComputedStyle(node).justifyContent,
+            flexWrap: getComputedStyle(node).flexWrap,
+            sameRow: rects.every(rect => Math.abs(rect.top - rects[0].top) <= 1),
+            rightEdge: Math.max(...rects.map(rect => rect.right)),
+            leftAligned: Math.abs(label.left - row.left) <= 1 && rects.every((rect, i) => i === 0 || rect.top > rects[i - 1].top || rect.left >= rects[i - 1].right - 1),
+            ordered: label.right <= rects[0].left + 1,
           };
         });
         assert.equal(scenarioLayout.count, 3);
-        assert.equal(scenarioLayout.equalWidths, true, `scenario chips should align in equal columns at ${width}px`);
-        assert.ok(scenarioLayout.minHeight >= 40, `scenario chips should be at least 40px tall at ${width}px`);
-        assert.ok(scenarioLayout.minFont >= 13, `scenario chip text should be at least 13px at ${width}px`);
-        assert.ok(scenarioLayout.gaps.every(gap => gap >= 8), `scenario chips need at least 8px spacing at ${width}px`);
-        assert.equal(scenarioLayout.overflow, false);
-        assert.equal(scenarioLayout.inside, true);
+        assert.ok(scenarioLayout.minHeight >= 35 && scenarioLayout.maxHeight <= 37, `scenario chips should be 36px tall at ${width}px`);
+        assert.ok(scenarioLayout.minFont >= (width === 390 ? 11 : 10), `scenario chip text may shrink but stay legible at ${width}px`);
+        assert.ok(scenarioLayout.backgrounds.every(color => color === "rgb(255, 255, 255)"), `scenario chips should be white at ${width}px`);
+        assert.ok(scenarioLayout.borders.every(color => color === "rgb(226, 228, 218)"), `scenario chips should use the light gray border at ${width}px`);
+        assert.ok(scenarioLayout.radii.every(radius => radius >= 17), `scenario chips should be pills at ${width}px`);
+        assert.notEqual(scenarioLayout.justify, "center", "scenario row should be left aligned");
+        assert.equal(scenarioLayout.flexWrap, "nowrap");
+        assert.equal(scenarioLayout.sameRow, true, "scenario chips should stay on one line");
+        assert.equal(scenarioLayout.leftAligned, true);
+        assert.equal(scenarioLayout.ordered, true);
+        assert.ok(await page.locator(".quick-start-row .scenario-row button").evaluateAll(nodes =>
+          nodes.every(node => {
+            const box = node.getBoundingClientRect();
+            return box.left >= 0 && box.right <= innerWidth;
+          })), "scenario chips should remain inside the viewport on one line");
       }
       if (width === 390) {
+        const headline = await page.locator(".start-panel h2").evaluate(node => {
+          const rect = node.getBoundingClientRect();
+          const style = getComputedStyle(node);
+          return { lines: Math.round(rect.height / parseFloat(style.lineHeight)), text: node.innerText };
+        });
+        assert.equal(headline.lines, 1, "start headline should stay on one line at 390px");
+        const closeup = await page.evaluate(() => {
+          const style = selector => getComputedStyle(document.querySelector(selector));
+          const rect = selector => document.querySelector(selector).getBoundingClientRect();
+          const handleBar = style(".sheet-handle i");
+          const headlineStyle = style(".start-panel h2");
+          const button = style(".start-panel .start-action button");
+          const ready = style(".model-ready");
+          const readyTail = getComputedStyle(document.querySelector(".model-ready"), "::before");
+          const chip = style(".scenario-row button");
+          const chipIcon = style(".scenario-row button .ui-icon");
+          const trySay = style(".try-say");
+          const fallback = style(".fallback-links button");
+          const fallbackSep = style(".fallback-links button + button");
+          const pills = [...document.querySelectorAll(".workbench-control-row .mode-select, .workbench-control-row .limit-select, .workbench-control-row .weight-summary, .workbench-control-row .filter-entry")]
+            .map(node => {
+              const box = node.getBoundingClientRect();
+              const nodeStyle = node.matches("select") ? getComputedStyle(node) : getComputedStyle(node.querySelector("select") ?? node);
+              return { left: box.left, right: box.right, top: box.top, bg: getComputedStyle(node.querySelector("select") ?? node).backgroundColor, font: parseFloat(nodeStyle.fontSize) };
+            });
+          const row = document.querySelector(".workbench-control-row");
+          const gaps = [
+            [".sheet-handle", ".start-panel h2"],
+            [".start-panel h2", ".start-panel > p"],
+            [".start-panel > p", ".start-action"],
+            [".start-action", ".scenario-row"],
+            [".scenario-row", ".shortcut-places"],
+            [".shortcut-places", ".fallback-links"],
+            [".fallback-links", ".try-say"],
+          ].map(([a, b]) => rect(b).top - rect(a).bottom);
+          return {
+            bg: style(".decision-sheet").backgroundColor,
+            radius: parseFloat(style(".decision-sheet").borderTopLeftRadius),
+            handleWidth: parseFloat(handleBar.width),
+            handleHeight: parseFloat(handleBar.height),
+            handleBg: handleBar.backgroundColor,
+            titleSize: parseFloat(style(".sheet-title").fontSize),
+            titleWeight: style(".sheet-title").fontWeight,
+            actionSize: parseFloat(style(".sheet-action").fontSize),
+            headlineSize: parseFloat(headlineStyle.fontSize),
+            headlineWeight: headlineStyle.fontWeight,
+            headlineColor: headlineStyle.color,
+            headlineSpacing: headlineStyle.letterSpacing,
+            headlineWrap: headlineStyle.whiteSpace,
+            subtitleSize: parseFloat(style(".start-panel > p").fontSize),
+            subtitleGap: style(".start-panel > p").gap,
+            subtitleIcon: style(".start-panel > p .ui-spark").color,
+            buttonHeight: parseFloat(button.height),
+            buttonRadius: parseFloat(button.borderTopLeftRadius),
+            buttonPad: button.paddingLeft,
+            buttonFont: parseFloat(button.fontSize),
+            buttonBg: button.backgroundImage,
+            readyBg: ready.backgroundColor,
+            readyBorder: ready.borderTopColor,
+            readyFont: parseFloat(ready.fontSize),
+            readyTail: readyTail.content,
+            readyBadge: style(".ready-badge").backgroundColor,
+            chipHeight: parseFloat(chip.height),
+            chipBg: chip.backgroundColor,
+            chipBorder: chip.borderTopColor,
+            chipIcon: chipIcon.color,
+            recentBg: style(".shortcut-places button").backgroundColor,
+            recentPin: style(".shortcut-places button .ui-pin").color,
+            fallbackFont: parseFloat(fallback.fontSize),
+            fallbackIcon: style(".fallback-links .ui-icon").color,
+            fallbackSep: fallbackSep.borderLeftColor,
+            tryBg: trySay.backgroundColor,
+            tryBorder: trySay.borderTopColor,
+            tryBorderStyle: trySay.borderTopStyle,
+            tryRadius: parseFloat(trySay.borderTopLeftRadius),
+            tryPad: trySay.padding,
+            tryFont: parseFloat(trySay.fontSize),
+            tryColor: trySay.color,
+            tryIcon: style(".try-say .ui-spark").color,
+            pills,
+            overflowX: getComputedStyle(row).overflowX,
+            rowFits: row.scrollWidth <= row.clientWidth,
+            gaps,
+          };
+        });
+        assert.equal(closeup.bg, "rgb(247, 243, 232)");
+        assert.equal(closeup.radius, 24);
+        assert.equal(closeup.handleWidth, 44);
+        assert.equal(closeup.handleHeight, 5);
+        assert.equal(closeup.handleBg, "rgb(207, 212, 204)");
+        assert.equal(closeup.titleSize, 16);
+        assert.equal(Number(closeup.titleWeight), 700);
+        assert.equal(closeup.actionSize, 14);
+        assert.ok(closeup.headlineSize >= 27 && closeup.headlineSize <= 28);
+        assert.equal(Number(closeup.headlineWeight), 800);
+        assert.equal(closeup.headlineColor, "rgb(20, 53, 44)");
+        assert.equal(closeup.headlineSpacing, "-0.5px");
+        assert.equal(closeup.headlineWrap, "nowrap");
+        assert.equal(closeup.subtitleSize, 13);
+        assert.equal(closeup.subtitleGap, "6px");
+        assert.equal(closeup.subtitleIcon, "rgb(231, 191, 104)");
+        assert.equal(closeup.buttonHeight, 54);
+        assert.equal(closeup.buttonRadius, 14);
+        assert.equal(closeup.buttonPad, "20px");
+        assert.equal(closeup.buttonFont, 17);
+        assert.match(closeup.buttonBg, /linear-gradient/);
+        assert.match(closeup.buttonBg, /rgb\(35, 117, 94\)/);
+        assert.match(closeup.buttonBg, /rgb\(23, 94, 76\)/);
+        assert.equal(closeup.readyBg, "rgb(238, 246, 239)");
+        assert.equal(closeup.readyBorder, "rgb(207, 228, 214)");
+        assert.equal(closeup.readyFont, 13);
+        assert.notEqual(closeup.readyTail, "none");
+        assert.equal(closeup.readyBadge, "rgb(35, 117, 94)");
+        assert.equal(closeup.chipHeight, 36);
+        assert.equal(closeup.chipBg, "rgb(255, 255, 255)");
+        assert.equal(closeup.chipBorder, "rgb(226, 228, 218)");
+        assert.equal(closeup.chipIcon, "rgb(164, 113, 62)");
+        assert.equal(closeup.recentBg, "rgb(238, 246, 239)");
+        assert.equal(closeup.recentPin, "rgb(28, 96, 80)");
+        assert.equal(closeup.fallbackFont, 14);
+        assert.equal(closeup.fallbackIcon, "rgb(30, 43, 37)");
+        assert.equal(closeup.fallbackSep, "rgb(216, 220, 210)");
+        assert.equal(closeup.tryBg, "rgb(238, 246, 239)");
+        assert.equal(closeup.tryBorder, "rgb(185, 214, 194)");
+        assert.equal(closeup.tryBorderStyle, "dashed");
+        assert.equal(closeup.tryRadius, 12);
+        assert.equal(closeup.tryPad, "12px 14px");
+        assert.equal(closeup.tryFont, 13.5);
+        assert.equal(closeup.tryColor, "rgb(23, 94, 76)");
+        assert.equal(closeup.tryIcon, "rgb(28, 96, 80)");
+        assert.ok(closeup.gaps.every(gap => gap >= 17.5 && gap <= 22.5), `start drawer row gaps: ${JSON.stringify(closeup.gaps)}`);
+        assert.equal(closeup.pills.length, 4);
+        assert.equal(closeup.overflowX, "visible");
+        assert.equal(closeup.rowFits, true, "four control pills should fit the row without horizontal scrolling at 390px");
+        assert.ok(closeup.pills.every(pill => pill.left >= 0 && pill.right <= 390 && pill.bg === "rgb(255, 255, 255)" &&
+          pill.font >= 12.4 && pill.font <= 13.1), `control pills should stay visible in one white row: ${JSON.stringify(closeup.pills)}`);
+        assert.ok(Math.max(...closeup.pills.map(pill => pill.top)) - Math.min(...closeup.pills.map(pill => pill.top)) <= 1);
+        const searchBox = await page.locator(".search-line").boundingBox();
+        const aiBox = await topAiButton.boundingBox();
+        assert.ok(searchBox && aiBox && Math.abs(searchBox.height - aiBox.height) <= 1 && aiBox.height >= 50,
+          `search bar and top AI button should share the same ~52px height: ${JSON.stringify({ searchBox, aiBox })}`);
+        assert.ok(aiBox.x - (searchBox.x + searchBox.width) >= 6, "top AI button should sit beside the search bar with spacing");
+        assert.ok(await page.locator(".try-say").evaluate(node => {
+          const style = getComputedStyle(node);
+          return style.borderStyle === "dashed" && parseFloat(style.borderTopWidth) >= 1 && parseFloat(style.borderTopLeftRadius) >= 12;
+        }), "try-say bar should use the dashed light-green capsule style");
         await page.locator(".start-guide summary").click();
         await page.locator(".start-steps").waitFor();
         await page.locator(".start-guide summary").click();
+        await page.locator(".try-say").click();
+        assert.equal(await page.getByLabel("一句话设置条件").inputValue(), "我在大连海事大学上班，步行不超过20分钟，周边要方便买菜");
+        await btn("AI 理解需求").waitFor();
+        await btn("取消").click();
+        await topAiButton.click();
+        await page.locator(".phrase-panel .request-example").waitFor();
+        await topAiButton.click();
         await startAiButton.click();
         await page.locator(".phrase-panel .request-example").waitFor();
         await page.locator(".request-example").click();
@@ -205,6 +409,13 @@ try {
   await btn("单人通勤").click();
   await ready("已分析 5 个小区");
   await page.locator(".result-card").first().waitFor();
+  const firstPin = page.locator(".time-pin").first();
+  const firstPinName = (await firstPin.getAttribute("aria-label")).split(" ")[0];
+  await firstPin.click();
+  const infoWindow = page.locator(".mock-info-window");
+  await infoWindow.waitFor();
+  assert.match(await infoWindow.innerText(), new RegExp(firstPinName));
+  assert.equal(await infoWindow.getByRole("button", { name: "周边配套", exact: true }).count(), 1, "marker info window should offer the nearby entry");
   await page.waitForFunction(() => window.amenityCalls === 8);
   await btn(/查本组配套与评分/).click();
   await page.waitForFunction(() => window.amenityCalls === 16 &&
@@ -217,6 +428,55 @@ try {
   assert.ok(continueButtonBox && manualStatusBox && Math.abs(continueButtonBox.y - manualStatusBox.y) <= 2,
     `recommendation action and manual home status should share one compact row: ${JSON.stringify({ continueButtonBox, manualStatusBox })}`);
 
+  // Tabs: conclusion and analysis stay above, tools contain the four decision modules.
+  assert.equal(await page.getByRole("tab", { name: "候选小区", exact: true }).getAttribute("aria-selected"), "true");
+  const conclusionBox = await page.locator(".agent-conclusion").boundingBox();
+  const traceBox = await page.locator(".agent-trace").boundingBox();
+  const tabsBox = await page.locator(".workspace-tabs").boundingBox();
+  assert.ok(conclusionBox && traceBox && tabsBox && conclusionBox.y < tabsBox.y && traceBox.y < tabsBox.y,
+    "conclusion and analysis trace should sit above the tabs");
+  await showTab("决策工具");
+  assert.equal(await page.locator(".tools-panel").isVisible(), true);
+  for (const label of ["双人通勤", "租金预算", "收藏与历史方案"]) {
+    assert.equal(await page.locator(".tools-panel").getByText(label, { exact: true }).isVisible(), true, `tools tab should contain ${label}`);
+  }
+  assert.equal(await page.locator(".tools-panel .report-trigger").isVisible(), true, "tools tab should contain the AI decision report");
+  assert.equal(await page.locator(".result-card").first().isVisible(), false, "candidate cards should be hidden in tools tab");
+  await showTab("候选小区");
+  assert.equal(await page.locator(".result-card").first().isVisible(), true);
+
+  // Card footer: three actions with a visible primary nearby button.
+  const footerActions = await page.locator(".result-card").first().locator("footer button").evaluateAll(nodes => nodes.map(node => ({
+    text: node.innerText.trim(), background: getComputedStyle(node).backgroundColor,
+    icons: node.querySelectorAll(".ui-icon").length,
+  })));
+  assert.deepEqual(footerActions.map(item => item.text), ["周边配套", "地图与路线", "加入对比"]);
+  assert.ok(footerActions[0].icons >= 1, "nearby primary button should include an icon");
+  assert.match(footerActions[0].background, /28, 96, 80/, "nearby primary button should use the deep green primary color");
+
+  // Desktop compare bar: one slim row with picks and the primary comparison action.
+  await page.locator(".result-card").first().getByRole("button", { name: "加入对比", exact: true }).click();
+  await page.locator(".result-card").nth(1).getByRole("button", { name: "加入对比", exact: true }).click();
+  const desktopBar = page.locator(".compare-bar");
+  await desktopBar.waitFor();
+  const desktopBarBox = await desktopBar.boundingBox();
+  assert.ok(desktopBarBox && desktopBarBox.height <= 64, `desktop compare bar should be <=64px: ${JSON.stringify(desktopBarBox)}`);
+  assert.equal(await desktopBar.locator(".viewing-actions").count(), 0, "compare bar should not stack viewing actions");
+  assert.equal(await desktopBar.locator(":scope > *").count(), 3, "compare bar should keep one compact row");
+  assert.match(await desktopBar.innerText(), /对比 2\/3/);
+  assert.equal(await desktopBar.locator("div button").count(), 2);
+  assert.equal(await desktopBar.getByRole("button", { name: "并排对比", exact: true }).isVisible(), true);
+  assert.ok(await desktopBar.evaluate(node => {
+    const centers = [...node.children].map(child => {
+      const box = child.getBoundingClientRect();
+      return box.top + box.height / 2;
+    });
+    return Math.max(...centers) - Math.min(...centers) <= 8;
+  }), "compare bar items should share one row");
+  await desktopBar.locator("div button").first().click();
+  await desktopBar.locator("div button").first().click();
+  assert.equal(await page.locator(".compare-bar").count(), 0);
+
   for (const width of [320, 360, 390, 430, 756]) {
     await page.setViewportSize({ width, height: 820 });
     await page.waitForTimeout(300);
@@ -228,8 +488,20 @@ try {
     assert.equal(await page.getByLabel("通勤方式").first().isVisible(), true);
     assert.equal(await page.getByLabel("通勤上限").isVisible(), true);
     assert.equal(await page.getByRole("button", { name: /修改筛选/ }).isVisible(), true);
-    assert.ok(await row.evaluate(node => node.scrollWidth <= node.clientWidth &&
+    assert.ok(await row.evaluate(node => getComputedStyle(node).overflowX === "visible" &&
       [...node.querySelectorAll(".mobile-control,.filter-entry")].every(el => el.getBoundingClientRect().width > 0)));
+    const controlPills = await row.locator(".mode-select, .limit-select, .weight-summary, .filter-entry").evaluateAll(nodes =>
+      nodes.map(node => {
+        const box = node.getBoundingClientRect();
+        return { left: box.left, right: box.right, top: box.top };
+      }));
+    assert.equal(controlPills.length, 4);
+    assert.ok(controlPills.every(pill => pill.left >= 0 && pill.right <= width), `control pills should stay inside ${width}px`);
+    if (width === 390) {
+      assert.ok(Math.max(...controlPills.map(pill => pill.top)) - Math.min(...controlPills.map(pill => pill.top)) <= 1,
+        "all four control pills should share one visible row at 390px");
+      assert.ok(await row.evaluate(node => node.scrollWidth <= node.clientWidth), "control row should not need horizontal scrolling at 390px");
+    }
     assert.ok(await page.locator(".weight-summary").evaluate(node =>
       node.textContent.includes("通勤 70% | 配套 30%") && node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight));
     await row.getByRole("button", {name:/权重/}).click();
@@ -281,6 +553,12 @@ try {
   for (const width of [900, 320, 390]) {
     await page.setViewportSize({ width, height: 820 });
     await page.waitForTimeout(350);
+    if (width === 900) {
+      const aiButton = page.locator(".workbench-toolbar .ai-entry");
+      assert.match(await aiButton.innerText(), /AI 选房/, "900px top bar should keep the compact AI label");
+      assert.ok(await aiButton.evaluate(node => node.scrollWidth <= node.clientWidth + 1),
+        "900px top bar should not squeeze the AI button label");
+    }
     if (width < 900) {
       assert.equal(await page.locator(".map-invitation,.network-ready,.request-example").count(), 0);
       assert.equal(await page.locator(".view-switch").isVisible(), false);
@@ -294,9 +572,15 @@ try {
       const [top, bottom, left, right] = await page.evaluate(() => window.lastFit);
       const sheet = await page.locator(".decision-sheet").boundingBox();
       assert.ok(bottom >= sheet.height && left === right && top + bottom < 820);
-      const [route, nearby, compare] = await page.locator(".result-card").first().locator("footer button")
-        .evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().toJSON()));
-      assert.ok(route.y === compare.y && nearby.x - route.right >= 7 && compare.x - nearby.right >= 7 && compare.right < width);
+      const footer = await page.locator(".result-card").first().locator("footer button")
+        .evaluateAll(nodes => nodes.map(node => ({ text: node.innerText.trim(), rect: node.getBoundingClientRect().toJSON(), icons: node.querySelectorAll(".ui-icon").length })));
+      const [nearby, route, compare] = footer;
+      assert.deepEqual(footer.map(item => item.text), ["周边配套", "地图与路线", "加入对比"]);
+      assert.ok(nearby.icons >= 1, "nearby primary button should show its icon on mobile");
+      assert.ok(route.rect.y === compare.rect.y && nearby.rect.y === compare.rect.y &&
+        route.rect.x - nearby.rect.right >= 6 && compare.rect.x - route.rect.right >= 6 &&
+        nearby.rect.left >= 0 && compare.rect.right < width,
+      `card footer actions should fit in three columns: ${JSON.stringify(footer)}`);
     }
     await page.screenshot({ path: `artifacts/fixtures/results-${width}.png` });
   }
@@ -305,6 +589,7 @@ try {
   await crossCategory.getByRole("button", { name:"周边配套" }).click();
   await page.locator(".life-groups button").filter({hasText:"农鲜生超市"}).waitFor();
   assert.match(await page.locator(".life-groups").innerText(), /直线 690 米/);
+  assert.match(await btn("返回候选列表").innerText(), /←[\s\S]*返回候选列表/);
   await page.waitForTimeout(350);
   assert.ok(await page.locator(".life-groups button").first().evaluate(node => node.offsetHeight < 95));
   await page.screenshot({path:"artifacts/fixtures/nearby-mobile.png"});
@@ -322,6 +607,12 @@ try {
   await page.waitForTimeout(320);
   await handle.click();
   await page.waitForTimeout(320);
+  assert.equal(await page.locator(".decision-sheet").getAttribute("data-snap"), "half");
+  const halfSheet = await page.locator(".decision-sheet").boundingBox();
+  const halfFirstCard = await page.locator(".result-card").first().boundingBox();
+  assert.equal(await page.locator(".agent-conclusion").isVisible(), true, "half sheet should show the conclusion card");
+  assert.ok(halfSheet && halfFirstCard && halfFirstCard.y < halfSheet.y + halfSheet.height &&
+    halfFirstCard.y > halfSheet.y + 120, `half sheet should reveal only the top of the first card: ${JSON.stringify({ halfSheet, halfFirstCard })}`);
   for (const [dy, snap] of [[-150, "full"], [170, "half"], [180, "collapsed"], [-180, "half"]]) {
     const rect = await handle.boundingBox();
     await page.mouse.move(180, rect.y + 20);
@@ -333,10 +624,44 @@ try {
   }
   await handle.click();
   await page.waitForTimeout(320);
+  assert.equal(await page.locator(".decision-sheet").getAttribute("data-snap"), "full");
   await btn("加入对比").first().click();
   await btn("加入对比").first().click();
+  const mobileBar = page.locator(".compare-bar");
+  await mobileBar.waitFor();
+  const mobileBarBox = await mobileBar.boundingBox();
+  assert.ok(mobileBarBox && mobileBarBox.height <= 72, `mobile compare bar should be <=72px: ${JSON.stringify(mobileBarBox)}`);
+  assert.equal(await mobileBar.locator(".viewing-actions").count(), 0, "mobile compare bar should not stack viewing actions");
+  assert.equal(await mobileBar.locator(":scope > *").count(), 3, "mobile compare bar should keep one compact row");
+  const handleBox = await handle.boundingBox();
+  assert.ok(handleBox && mobileBarBox.y > handleBox.y + handleBox.height, "compare bar should not cover the drawer handle");
+  await drawerBody.evaluate(node => { node.scrollTop = node.scrollHeight; });
+  await page.waitForTimeout(100);
+  const lastCardBox = await page.locator(".result-card").last().boundingBox();
+  assert.ok(lastCardBox && lastCardBox.y + lastCardBox.height <= mobileBarBox.y + 1,
+    `last card should scroll above the compare bar: ${JSON.stringify({ lastCardBox, mobileBarBox })}`);
+  await drawerBody.evaluate(node => { node.scrollTop = 0; });
   await btn("并排对比").click();
   assert.equal(await page.locator(".compare-dialog[open] thead th").count(), 3);
+  const viewing = page.locator(".viewing-planning");
+  await viewing.waitFor();
+  assert.equal(await viewing.getByRole("heading", { name: "看房安排" }).isVisible(), true);
+  assert.equal(await viewing.locator(".viewing-timeline .timeline-origin").count(), 1);
+  assert.equal(await viewing.locator(".viewing-timeline .timeline-stop").count(), 2);
+  assert.match(await viewing.locator(".timeline-stop").nth(0).innerText(), /第 1 站/);
+  assert.match(await viewing.locator(".timeline-stop").nth(1).innerText(), /第 2 站/);
+  assert.match(await viewing.locator(".timeline-leg").nth(0).innerText(), /待核实/);
+  assert.match(await viewing.locator(".viewing-totals").innerText(), /待核实/);
+  assert.equal(await viewing.getByRole("button", { name: "本页查看看房地图", exact: true }).isVisible(), true);
+  assert.equal(await viewing.getByRole("button", { name: "生成高德分享链接", exact: true }).isVisible(), true);
+  assert.equal(await viewing.getByRole("button", { name: "规划看房顺序", exact: true }).isVisible(), true);
+  assert.equal(await viewing.getByRole("button", { name: "高德导航到本站", exact: true }).count(), 2);
+  await viewing.getByRole("button", { name: "规划看房顺序", exact: true }).click();
+  await viewing.locator(".viewing-totals").getByText("约 8 分钟", { exact: true }).waitFor();
+  assert.match(await viewing.locator(".viewing-totals").innerText(), /600 米/);
+  assert.match(await viewing.locator(".timeline-leg").nth(0).innerText(), /8 分钟/);
+  assert.match(await viewing.locator(".timeline-leg").nth(0).innerText(), /600 米/);
+  assert.match(await viewing.locator(".timeline-leg").nth(1).innerText(), /待核实/);
   await page.locator(".compare-dialog").getByText("关闭", { exact: true }).click();
   await page.locator(".compare-bar div button").first().click();
   await page.locator(".compare-bar div button").first().click();
@@ -351,6 +676,7 @@ try {
   await ready("已分析 5 个小区");
   assert.equal(await page.evaluate(() => window.routeCalls), 5);
 
+  await showTab("决策工具");
   await page.getByText("双人通勤", { exact: true }).click();
   await page.getByLabel("第二工作地", { exact: true }).fill("合成创意园");
   await btn("搜索第二工作地").click();
@@ -370,6 +696,7 @@ try {
   await page.locator(".agent-chips").getByText("双人折中", {exact:true}).click();
   await page.locator(".agent-conclusion strong").filter({hasText:"双人折中"}).waitFor();
   await btn("撤回推演").click();
+  await showTab("候选小区");
 
   await page.getByLabel("通勤方式").getByRole("button", { name: "公交", exact: true }).click();
   await ready("已分析 5 个小区");
@@ -408,6 +735,7 @@ try {
   assert.ok(await expanded.evaluate(node => node.scrollWidth <= node.clientWidth &&
     node.querySelector("footer").getBoundingClientRect().top >= node.querySelector("details").getBoundingClientRect().bottom));
   await page.setViewportSize({width:1440,height:900});
+  await showTab("决策工具");
   await page.locator(".report-trigger").click();
   await btn("AI 解读选房取舍").click();
   await ready("请实地检查高峰过街等待时间。");
@@ -436,13 +764,18 @@ try {
   await page.locator(".pair .place-results button").first().click();
   await btn(/找两地中点附近小区/).click();
   await btn(/加入 3 个并筛选第一人/).click();
+  await page.getByRole("tab", { name: "候选小区", exact: true }).waitFor();
+  await showTab("候选小区");
   await ready("已分析 8 个小区");
+  await showTab("决策工具");
   await btn(/规划第二人路线/).click();
   await page.getByText(/两人合计最短/).waitFor();
   await page.screenshot({path:"artifacts/fixtures/pair-extended.png"});
   await btn(/两人合计最短/).click();
   const previousCalls = await page.evaluate(()=>[window.routeCalls,window.amenityCalls]);
   await page.getByLabel("通勤时间上限").getByRole("button", {name:"15 分",exact:true}).click();
+  await page.getByRole("tab", { name: "候选小区", exact: true }).waitFor();
+  await showTab("候选小区");
   await page.locator(".gain-panel summary").click();
   await page.locator(".gain-panel button").filter({hasText:"16 分钟"}).click();
   await page.locator(".agent-baseline").filter({hasText:"放宽一项"}).waitFor();

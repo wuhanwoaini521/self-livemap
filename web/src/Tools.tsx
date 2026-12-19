@@ -41,7 +41,7 @@ export function Budget({homes, quotes, setQuotes, budget, setBudget, eligible, s
   const candidates = homes.filter(h => eligible.includes(h.id));
   const affordable = candidates.filter(h => quotes[h.id] && Number(quotes[h.id]) <= Number(budget))
     .sort((a,b) => Number(quotes[a.id]) - Number(quotes[b.id]));
-  return <details className="quick-input decision tool-panel">
+  return <details className="quick-input decision tool-panel tool-card">
     <summary>租金预算{budget && " · " + affordable.length + " 个预算内"}</summary>
     <p>按你找到的房源报价比较，仅本次有效。每个小区填一套同口径月租，不计入地图评分。</p>
     <Amount label="月租上限（元）" value={budget} change={setBudget}/>

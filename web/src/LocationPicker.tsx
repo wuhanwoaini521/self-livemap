@@ -190,7 +190,6 @@ export function LocationPicker({
   const [unconfigured, setUnconfigured] = useState(false);
   const [connectionError, setConnectionError] = useState("");
   const [recent, setRecent] = useState(recentQueries);
-  const [fallbackRecentCleared, setFallbackRecentCleared] = useState(false);
   const [city, setCity] = useState("");
   const [locating, setLocating] = useState(false);
   const [positionError, setPositionError] = useState("");
@@ -388,12 +387,14 @@ export function LocationPicker({
     return () => window.removeEventListener("resize", update);
   }, []);
   const sampleRecent = ["上海张江高科", "大连海事大学"];
-  const mobileRecent = recent.length ? recent : (width >= 680 && !fallbackRecentCleared ? sampleRecent : []);
+  const recentItems = recent.slice(0, 3);
+  const displayRecent = recentItems.length ? recentItems : sampleRecent;
+  const showingHistory = recentItems.length > 0;
   const scenarios = <div className="scenario-row" role="group" aria-label="快捷场景和地点">
-        {mobile && !workplace && <span><UiIcon name="bulb" />快捷选房场景：</span>}
-        <button aria-pressed={activeScenario === "commute"} aria-label="单人通勤" onClick={() => runPreset("commute", "上海张江高科")}>{mobile && <UiIcon name="commute" />}单人通勤</button>
-        <button aria-pressed={activeScenario === "pair"} aria-label="双人折中" onClick={() => runPreset("pair", "上海张江高科")}>{mobile && <UiIcon name="pair" />}双人折中</button>
-        <button aria-pressed={activeScenario === "amenities"} aria-label="生活配套优先" onClick={() => runPreset("amenities", "上海张江高科")}>{mobile && <UiIcon name="amenities" />}生活配套优先</button></div>;
+        <span><UiIcon name="bulb" />快捷选房场景：</span>
+        <button aria-pressed={activeScenario === "commute"} aria-label="单人通勤" onClick={() => runPreset("commute", "上海张江高科")}><UiIcon name="commute" />单人通勤</button>
+        <button aria-pressed={activeScenario === "pair"} aria-label="双人折中" onClick={() => runPreset("pair", "上海张江高科")}><UiIcon name="pair" />双人折中</button>
+        <button aria-pressed={activeScenario === "amenities"} aria-label="生活配套优先" onClick={() => runPreset("amenities", "上海张江高科")}><UiIcon name="amenities" />生活配套优先</button></div>;
   return (<>
     <aside className="filter-sidebar" aria-label="地点选择与生活半径筛选">
     <section className="location-picker" data-has-workplace={!!workplace} aria-label="工作地与筛选条件"
@@ -409,33 +410,27 @@ export function LocationPicker({
         <option value="amenities">生活配套优先</option>
       </select>)}
         {panel && (mobile || !workplace) && createPortal(<div className="quick-start-row">
-          {mobile && scenarios}
-          {!workplace && !picking && !workSearch.results.length && !workSearch.loading && <>
-          {mobile ? (mobileRecent.length > 0 ?
-            <div className="shortcut-places" role="group" aria-label="最近搜索">
-              <span><UiIcon name="clock" />最近搜索：</span>
-              {mobileRecent.slice(0, 1).map(term => <button key={term} title={term} onClick={() => { changeQuery(term); workSearch.search(term); }}><UiIcon name="pin" /><span>{term}</span></button>)}
-              <button aria-label="清空最近搜索" onClick={() => {
-                setRecent([]);
-                setFallbackRecentCleared(true);
-                try { localStorage.removeItem(HISTORY_KEY); } catch { /* memory only */ }
-              }}>清空</button>
-              {mobileRecent.slice(1).map(term => <button key={term} title={term} onClick={() => { changeQuery(term); workSearch.search(term); }}><UiIcon name="pin" /><span>{term}</span></button>)}
-            </div> :
-            <div className="shortcut-places" role="group" aria-label="示例地点">
-              <span><UiIcon name="clock" />示例地点：</span>
-              {sampleRecent.map(term => <button key={term} title={term} onClick={() => { changeQuery(term); workSearch.search(term); }}><UiIcon name="pin" /><span>{term}</span></button>)}
-            </div>) :
-            [recent, ["大连海事大学", "北京中关村", "上海张江高科"].filter(item => !recent.includes(item))].map((items, index) => items.length > 0 &&
-            <div key={index} className="shortcut-places" role="group" aria-label={index ? "示例地点" : "最近搜索"}>
-              {!index && <span>最近</span>}
-              {items.map(term => <button key={term} title={term} onClick={() => { changeQuery(term); workSearch.search(term); }}><UiIcon name="pin" /><span>{term}</span></button>)}
-              {!index && <button aria-label="清空最近搜索" onClick={() => {
+          {(mobile || !workplace) && scenarios}
+          {!workplace && !picking && !workSearch.results.length && !workSearch.loading &&
+            <div className="shortcut-places" role="group" aria-label={showingHistory ? "最近搜索" : "示例地点"}>
+              <span><UiIcon name="clock" />{showingHistory ? "最近搜索：" : "示例地点："}</span>
+              {displayRecent.map(term => <button key={term} title={term} onClick={() => { changeQuery(term); workSearch.search(term); }}><UiIcon name="pin" /><span>{term}</span></button>)}
+              {showingHistory && <button className="clear-history" aria-label="清空最近搜索" onClick={() => {
                 setRecent([]);
                 try { localStorage.removeItem(HISTORY_KEY); } catch { /* memory only */ }
               }}>清空</button>}
-            </div>)}
-          </>}
+            </div>}
+          {!workplace && <div className="fallback-links">
+            <button aria-expanded={picking} onClick={() => {
+              changeQuery("");
+              setPicking(!picking);
+            }}><UiIcon name="pin" />{picking ? "收起地图" : "地图选点"}</button>
+            <button aria-expanded={manual} onClick={() => {
+              changeQuery("");
+              setManual(!manual);
+              if (!manual) requestAnimationFrame(() => document.getElementById("home-search")?.focus());
+            }}><UiIcon name="building" />{manual ? "收起手动选择" : "手动选小区"}</button>
+          </div>}
         </div>, panel)}
       {preview && <h2 id="location-picker-title" className="compact-title"><i>01</i>选择工作地</h2>}
       {workplace ? preview && <div className="work-tags">
@@ -452,17 +447,6 @@ export function LocationPicker({
         {matching && !connectionError && <small role="status">{workSearch.results.length ? "请从高德结果中选择工作地，选定后继续选房。" :
           workSearch.error ? "请修改工作地名称后重试，已保留选房偏好。" : "正在匹配工作地…"}</small>}
         {!sdk && !connectionError && <small role="status">正在连接高德地图…</small>}
-        {panel && createPortal(<div className="fallback-links">
-          <button aria-expanded={picking} onClick={() => {
-            changeQuery("");
-            setPicking(!picking);
-          }}><UiIcon name="pin" />{picking ? "收起地图" : "地图选点"}</button>
-          <button aria-expanded={manual} onClick={() => {
-            changeQuery("");
-            setManual(!manual);
-            if (!manual) requestAnimationFrame(() => document.getElementById("home-search")?.focus());
-          }}><UiIcon name="building" />{manual ? "收起手动选择" : "手动选小区"}</button>
-        </div>, panel)}
         {picking && sdk && <PointPicker sdk={sdk} onPick={point => {
           changeQuery("");
           setCity("");

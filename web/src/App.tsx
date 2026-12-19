@@ -163,6 +163,7 @@ export function App() {
     setPairMap(target ? { target, routes } : null);
   }, []);
   const [view, setView] = useState<"列表" | "地图">("列表");
+  const [workspaceTab, setWorkspaceTab] = useState<"candidates" | "tools">("candidates");
   const [picks, setPicks] = useState<string[]>([]);
   const [scoreRequests, setScoreRequests] = useState<string[]>([]);
   const [, refreshServices] = useState(0);
@@ -248,6 +249,7 @@ export function App() {
     sessions.clear();
     setScoreRequests([]);
     setView("列表");
+    setWorkspaceTab("candidates");
     setPicks([]);
     if (!location) {
       setInitialSearch("");
@@ -471,6 +473,13 @@ export function App() {
     setView("列表");
     if (scroll && inset) { setRoutePreview(true); setSnap("collapsed"); }
   };
+  const openDetails = (id: string) => {
+    showMap(id, false);
+    setWorkspaceTab("candidates");
+    setView("地图");
+    if (inset) setSnap("full");
+  };
+  const comparisonReady = !!comparison && !comparisonPending;
   const changed = travel !== "walking" || requirements.length > 1 || !requirements[0].required ||
     requirements[0].metric !== "durationSec" || requirements[0].maxValue !== INITIAL_REQUIREMENTS[0].maxValue;
   const changeMode = (walk: TravelMode) => {
@@ -552,6 +561,7 @@ export function App() {
   function simulate(intent: Intent, label: string) {
     if (!comparison || !evidence || comparisonPending) return;
     if (intent === "pair" && !pairState.ids.length) {
+      setWorkspaceTab("tools");
       setPairExpanded(true);
       if (inset) setSnap("full");
       requestAnimationFrame(() => document.getElementById("pair-planner")?.scrollIntoView({block:"center"}));
@@ -673,7 +683,7 @@ export function App() {
                 <Icon name="map" /><strong title={workplace.label}>{workplace.label}</strong>
                 <button aria-label="更换工作地" disabled={calculating || evaluating} onClick={() => updateWorkplace(null)}>更换</button>
               </div>}
-              {workplace && <div className="workbench-toolbar">
+              <div className="workbench-toolbar">
                 <div className="workbench-control-row">
                   {inset > 0 && <>
                     <div className="mode-select"><UiIcon name={travel} /><UiIcon name="down" /><select className="mobile-control" aria-label="通勤方式" value={travel} disabled={calculating || evaluating}
@@ -711,11 +721,11 @@ export function App() {
                 </div>
                 <div className="workbench-actions">
                   <div>
-                    <button className="ai-entry" aria-expanded={editor === "phrase"} onClick={() => setEditor(editor === "phrase" ? null : "phrase")}><UiIcon name="spark" /><span className="ai-label-wide">{inset ? "AI 选房" : "AI 智能选房"}</span><span className="ai-label-compact">AI 选房</span><span className="accessible-hint"> · 一句话设置条件</span></button>
+                    <button className="ai-entry" aria-expanded={editor === "phrase"} onClick={openRequest}><UiIcon name="spark" /><span className="ai-label-wide">AI 选房</span><span className="ai-label-compact">AI 选房</span><span className="accessible-hint"> · 一句话设置条件</span></button>
                   </div>
 
                 </div>
-              </div>}
+              </div>
               {editor === "filters" && <div className="criteria-editor">
                 {requirements.map(rule => <RequirementLimitControl key={rule.id} requirement={rule} travel={travel}
                   disabled={calculating} onMode={changeMode}
@@ -744,6 +754,7 @@ export function App() {
 
           <div className="comparison-main" id="results">
             <MapWorkspace trip={localTrip} comparison={visible ?? null} mode={travel} scores={scores} inset={inset}
+              onDetails={openDetails}
               pairRoutes={visible && pairMap ? pairMap.routes.filter(route => visible.homes.some(home => home.homeId === route.homeId)) : []}
               pairDestination={visible ? pairMap?.target ?? null : null}
               requirements={requirements}
@@ -790,166 +801,203 @@ export function App() {
             </MapWorkspace>
             <Drawer snap={snap} onSnap={next => { setRoutePreview(false); setSnap(next); }} onInset={setInset} count={comparison?.homes.length ?? 0}
               detail={view === "地图" && !!visible}>
-              <div ref={setPanel} className="candidate-slot" />
-                  {workplace && <div hidden={!comparison || comparisonPending} className="decision-tools" aria-label="决策工具">
-                    <details id="pair-planner" className="quick-input decision" open={pairExpanded} onToggle={event => setPairExpanded(event.currentTarget.open)}>
-                      <summary>双人通勤</summary>
-                      <PairPlanner origin={workplace} allHomes={homes} rules={requirements}
-                        addHomes={next => { autoScored.current = true; void compare(next); }} key={workplace.id} homes={homes.filter(h => ranked.some(r => r.homeId === h.id))}
-                        showHome={id => { setGroup(null); focus(id, "commute"); setTrip(null); setView("列表"); if (inset) setSnap("collapsed"); }}
-                        first={comparison?.evidence ?? []} onRanking={updatePairRanking} onSummary={setPairSummary} onMapRoutes={syncPairMap} />
-                    </details>
-                    <Budget homes={homes} quotes={quotes} setQuotes={setQuotes} budget={budget} setBudget={setBudget}
-                      eligible={ranked.map(h => h.homeId)} select={id => {setGroup(null); showMap(id);}} />
-                    <PlanHistory plan={{rules: requirements, mode: travel, weight}} describe={describe} restore={p => {
-                      advisor.clear(true);
-                      setWeight(p.weight);
-                      applyRules(p.rules, p.mode, true);
-                    }} />
+            {comparisonReady && view === "列表" && <Conclusion items={leaders} values={values}
+              order={order} weight={weight} mode={travel} partner={pairMap?.routes} pair={pairActive} paired={!!pairState.ids.length}
+              previous={baseline} run={simulate} undo={undo} />}
+            {(!comparisonReady || view === "列表") && trace}
+            <div ref={setPanel} className={"candidate-slot" + (comparisonReady && view === "地图" ? " detail-hidden" : "")} />
+            {workplace && <>
+              <div className="workspace-tabs" role="tablist" aria-label="结果页签"
+                hidden={!comparisonReady || view !== "列表"}>
+                <button type="button" role="tab" id="candidates-tab" aria-selected={workspaceTab === "candidates"}
+                  aria-controls="candidates-panel" onClick={() => setWorkspaceTab("candidates")}>候选小区</button>
+                <button type="button" role="tab" id="tools-tab" aria-selected={workspaceTab === "tools"}
+                  aria-controls="tools-panel" onClick={() => setWorkspaceTab("tools")}>决策工具</button>
+              </div>
+              <section id="candidates-panel" role="tabpanel" aria-labelledby="candidates-tab"
+                className="workspace-panel candidate-panel"
+                hidden={!comparisonReady || view !== "列表" || workspaceTab !== "candidates"}>
+                <div className="result-toolbar">
+                  {visible && <div className="result-tools">
+                    <label>排序 <select aria-label="小区排序" value={pairActive ? "双人折中" : order} onChange={e => { setPairSort(false); setOrder(e.target.value as Order); }}>
+                      {pairActive && <option disabled>双人折中</option>}
+                      {["综合评分", "通勤最短", "配套最全"].map(label => <option key={label}>{label}</option>)}
+                    </select></label>
+                    <div className="view-switch">{(["列表", "地图"] as const).map(mode => <button key={mode} aria-pressed={view === mode}
+                      onClick={() => {
+                        if (mode === "地图" && current) focus(current.homeId);
+                        setView(mode);
+                      }}>{mode}</button>)}</div>
                   </div>}
+                  <div className="result-actions">
+                    {view === "列表" && !comparisonPending && unscored.length > 0 && <div className="quick-input advice">
+                      <button title={`${unscored.length} 个待查，最多 ${unscored.length * 4} 次搜索`}
+                        onClick={() => requestScores(unscored.map(item => item.homeId))}>查本组配套与评分 · ≤{unscored.length * 4} 次</button>
+                    </div>}
+                  </div>
+                </div>
+                {comparison && <div className="result-groups" role="group" aria-label="筛选结果">
+                  <strong aria-live="polite">{comparisonPending ? "正在更新…" : `已分析 ${comparison.homes.length} 个小区`}</strong>
+                  {groups.map(item => <button key={item.key} disabled={!item.items.length || comparisonPending} aria-pressed={active?.key === item.key} onClick={() => {
+                    setGroup(item.key);
+                    setMapSelection(current => ({ ...current, home: "all", selectedRouteId: null }));
+                  }}>{item.title} {item.items.length}</button>)}
+                </div>}
+                {comparison && !comparisonPending && awaitingReview && active?.key === "needs_review" && <aside className="relaxation" role="status">
+                  {workplace && !workplace.entranceConfirmed && requirements[0].required ? <div className="confirm-destination">
+                    <strong title={workplace.label}>{workplace.label}</strong>
+                    <button onClick={() => updateWorkplace({ ...workplace, entranceSource: "user", entranceConfirmed: true })}>确认通勤终点</button>
+                    <button onClick={() => updateWorkplace(null)}>更换地点</button>
+                  </div> : <>
+                    <strong>{active.items.length} 个小区尚不能判断是否符合条件</strong>
+                    <p>请在“地图与路线”中核对点位或重试缺失的路线。</p>
+                  </>}
+                </aside>}
+                {comparison && !visible && !comparisonPending && <p className="empty-guide">可切换到{groups.filter(g => g.items.length).map(g => "“" + g.title + "”").join("或")}查看具体原因。</p>}
+                {view === "列表" && options.length > 0 && <details className="gain-panel" key={currentEvaluationKey}>
+                  <summary>放宽一项 · 最多新增 {Math.max(...options.map(o => o.extra.length))} 个小区</summary>
+                  <small>每行独立估算，只计算已核实的现有路线，可撤回。</small>
+                  {options.map(o => <div key={o.rule.id + o.maxValue}>
+                    <button onClick={() => relax(requirements.map(r => r === o.rule ? {...r,maxValue:o.maxValue} : r))}>{o.label} · +{o.extra.length} 个</button>
+                    <p>{o.extra.map(a => a.home.label).join("、")}</p>
+                  </div>)}
+                </details>}
+                {baseline && error && <button disabled={calculating || evaluating} onClick={undo}>撤回推演</button>}
+                {view === "列表" && visible && <ResultList items={visible.homes} selectedHome={mapSelection.home} scores={scores} mode={travel}
+                  badge={id => <>{rentLabel(quotes[id], budget)}{baseline && !comparisonPending && <Delta before={baseline.values.get(id)} after={values.get(id)} />}</>}
+                  lookup={id => requestScores([id])}
+                  details={openDetails}
+                  picks={picks} toggle={togglePick} showMap={showMap} comparison={visible} rules={requirements} />}
+              </section>
+              <section id="tools-panel" role="tabpanel" aria-labelledby="tools-tab"
+                className="workspace-panel tools-panel"
+                hidden={!comparisonReady || view !== "列表" || workspaceTab !== "tools"}>
+                <div className="decision-tools" aria-label="决策工具">
+                  <details id="pair-planner" className="quick-input decision tool-card" open={pairExpanded} onToggle={event => setPairExpanded(event.currentTarget.open)}>
+                    <summary>双人通勤</summary>
+                    <PairPlanner origin={workplace} allHomes={homes} rules={requirements}
+                      addHomes={next => { autoScored.current = true; void compare(next); }} key={workplace.id} homes={homes.filter(h => ranked.some(r => r.homeId === h.id))}
+                      showHome={id => { setGroup(null); focus(id, "commute"); setTrip(null); setView("列表"); if (inset) setSnap("collapsed"); }}
+                      first={comparison?.evidence ?? []} onRanking={updatePairRanking} onSummary={setPairSummary} onMapRoutes={syncPairMap} />
+                  </details>
+                  <Budget homes={homes} quotes={quotes} setQuotes={setQuotes} budget={budget} setBudget={setBudget}
+                    eligible={ranked.map(h => h.homeId)} select={id => {setGroup(null); showMap(id);}} />
+                  <PlanHistory plan={{rules: requirements, mode: travel, weight}} describe={describe} restore={p => {
+                    advisor.clear(true);
+                    setWeight(p.weight);
+                    applyRules(p.rules, p.mode, true);
+                  }} />
+                  <div className="tool-card tool-report">
+                    {!comparisonPending && comparison && <Advice mode={travel} items={ranked} scores={scores} focus={advisor.focus}
+                      comparison={comparison} rules={requirements} pair={pairSummary} preferences={advisor.preferences}
+                      openPair={() => {
+                        setWorkspaceTab("tools");
+                        if (inset) setSnap("full");
+                        setPairExpanded(true);
+                        requestAnimationFrame(() => document.getElementById("pair-planner")?.scrollIntoView({block:"center"}));
+                      }}
+                      apply={relax}
+                      follow={!advisor.enabled ? undefined : () => {
+                        setEditor("phrase");
+                        requestAnimationFrame(() => document.getElementById("query-phrase")?.focus());
+                      }} />}
+                  </div>
+                </div>
+                <Usage onDemand={onDemand} change={value => {
+                  setOnDemand(value);
+                  try { localStorage.setItem("livemap.onDemand", value ? "1" : "0"); } catch { /* session only */ }
+                }} />
+                {comparison && <><details className="usage-explanation">
+                  <summary>结果如何计算</summary>
+                  <p>综合评分按通勤 {weight}%、配套 {100-weight}% 加权。配套最全按直线 800 米内有记录的超市、菜市场、地铁站、公园类别数排序。卡片展示直线距离，必选配套按规划的步行路线判断。</p>
+                  <p>通勤按所选步行、骑行或公交方式规划；每个小区按选定类别搜索 5 公里内的设施，优先检查最近的 3 个，再取其中有路线结果且步行时间最短的一条。</p>
+                  <p>时间或所需路程缺失、端点未确认时，必选项标为“待核实”。缺少路线几何时，地图不绘制直线代替路线。最近搜索词保存在本机，可在搜索框下清空。</p>
+                </details>
+                <footer className="page-footer"><p>路线时间是高德规划结果，受查询时刻、地点点位和路线服务返回情况影响。</p></footer></>}
+              </section>
+            </>}
+            {comparisonReady && view === "地图" && <>
+              <div className="detail-header">
+                <button type="button" className="detail-back" onClick={() => { setTrip(null); setView("列表"); }}>
+                  <span aria-hidden="true">← </span>返回候选列表
+                </button>
+                {current && <span className="detail-title">{candidateLabel(visible?.homes.indexOf(current) ?? 0)} · {current.label}</span>}
+              </div>
+              {visible && <div className="home-overview">
+                <section className="home-choices" aria-label="选小区查看路线和周边">
+                  <header>小区<span>{activeRequirement.category === "commute" ? travelLabels[travel] + "通勤" : requirementLabel(activeRequirement.category)}</span></header>
+                  <div className="home-strip">
+                {visible.homes.map((home, index) => {
+                  const items = visible.evidence.filter(item => item.homeId === home.homeId);
+                  const issue = visible.verdicts.find(item => item.homeId === home.homeId &&
+                    item.status === (home.status === "not_met" ? "fail" : "unknown"));
+                  const problem = requirements.find(rule => rule.id === issue?.requirementId);
+                  return <button key={home.homeId} className="home-comparison-card" aria-pressed={current?.homeId === home.homeId}
+                    style={{ "--candidate-color": CANDIDATE_COLORS[index % CANDIDATE_COLORS.length] } as CSSProperties}
+                    onClick={() => { setTrip(null); focus(home.homeId, problem?.category ?? mapSelection.category); }}>
+                    <span className="candidate-letter">{candidateLabel(index)}</span>
+                    <span className="home-comparison-name" title={home.label}><h3>{home.label}</h3></span>
+                    <span className="route-times">{[activeRequirement, ...requirements.filter(rule => rule !== activeRequirement)].map(rule => {
+                      const item = items.find(entry => entry.category === rule.category);
+                      const verdict = getVerdict(visible, home.homeId, rule.id);
+                      return <span key={rule.id} className={comparisonPending ? "" : "metric-" + verdict?.status}>
+                        {rule === activeRequirement && <Icon name={rule.category === "commute" && travel === "walking" ? "walk" : rule.category} />}
+                        <span className={rule === activeRequirement ? "primary-label" : undefined}>{rule.category === "commute" ? "通勤" : places[rule.category]}</span>
+                        <b>{rule.metric === "distanceM" ? (item?.distanceM == null ? "待查" : item.distanceM + "m")
+                          : item?.durationSec == null ? "待查" : formatDuration(item.durationSec)}</b>
+                        {!comparisonPending && verdict?.status === "fail" && (rule.metric === "distanceM" ? " · 超距" : " · 超时")}
+                        {!comparisonPending && verdict?.status === "unknown" && item?.durationSec != null && " · 待确认"}
+                      </span>;
+                    })}</span>
+                  </button>;
+                })}
+                  </div>
+                </section>
+                {location && <Neighborhood key={homeKey(location)} sessions={sessions} home={location}
+                  personalizedTerms={advisor.customPreferences}
+                  onResults={() => refreshServices(value => value + 1)}
+                  routes={selected} trip={localTrip} onTrip={trip => { setTrip(trip); if (trip && inset) { setRoutePreview(true); setSnap("collapsed"); } }} />}
+              </div>}
+            </>}
+            {!comparisonReady && <>
               {!workplace && <div className="start-panel">
                 <span>第一步 · 选工作地</span>
-                <h2>从工作地出发，<br />找到合适的家。</h2>
-                <p>{!!inset && <UiIcon name="spark" />}比较真实路线、周边配套和两个人的通勤时间。</p>
+                <h2>从工作地出发，找到合适的家。</h2>
+                <p><UiIcon name="spark" />比较真实路线、周边配套和两个人的通勤时间。</p>
                 <div className="start-action">
                   <button onClick={openRequest} aria-expanded={editor === "phrase"}><UiIcon name="spark" />{editor === "phrase" ? "收起需求" : "描述我的选房需求"}</button>
-                  {!!inset && advisor.ready && <span className="model-ready" role="status"><UiIcon name="ready" />AI 已就绪</span>}
+                  {advisor.ready && <span className="model-ready" role="status"><span className="ready-badge"><UiIcon name="check" /></span>AI 已就绪</span>}
                 </div>
                 {phrasePanel}
+              </div>}
+              {!comparisonReady && !workplace && <button type="button" className="try-say" onClick={() => {
+                advisor.clear();
+                setPhrase(exampleRequest);
+                if (editor === "phrase") {
+                  requestAnimationFrame(() => document.getElementById("query-phrase")?.focus({ preventScroll: true }));
+                } else {
+                  openRequest();
+                }
+              }}>
+                <UiIcon name="spark" />
+                <span>试着说：“{exampleRequest}”</span>
+              </button>}
+              {!comparisonReady && !workplace && <div className="start-guide-block">
                 <details className="start-guide" open={!inset}>
-                <summary>如何选房</summary>
-                <ol className="start-steps" aria-label="选房步骤">
-                  <li><i>1</i><span><strong>选工作地</strong>——公司、园区或地铁站</span></li>
-                  <li><i>2</i><span><strong>设条件</strong>——通勤上限和生活配套，或一句话告诉 AI</span></li>
-                  <li><i>3</i><span><strong>比小区</strong>——看真实路线、评分和双人通勤，再决定先看哪套</span></li>
-                </ol>
+                  <summary>如何选房</summary>
+                  <ol className="start-steps" aria-label="选房步骤">
+                    <li><i>1</i><span><strong>选工作地</strong>——公司、园区或地铁站</span></li>
+                    <li><i>2</i><span><strong>设条件</strong>——通勤上限和生活配套，或一句话告诉 AI</span></li>
+                    <li><i>3</i><span><strong>比小区</strong>——看真实路线、评分和双人通勤，再决定先看哪套</span></li>
+                  </ol>
                 </details>
                 <p className="start-trust">高德小区与路线估算，不含房源和价格。</p>
               </div>}
-            {comparison && !comparisonPending && view === "列表" && <Conclusion items={leaders} values={values}
-              order={order} weight={weight} mode={travel} partner={pairMap?.routes} pair={pairActive} paired={!!pairState.ids.length}
-              previous={baseline} run={simulate} undo={undo} />}
-            {trace}
-            {view === "列表" && options.length > 0 && <details className="gain-panel" key={currentEvaluationKey}>
-              <summary>放宽一项 · 最多新增 {Math.max(...options.map(o => o.extra.length))} 个小区</summary>
-              <small>每行独立估算，只计算已核实的现有路线，可撤回。</small>
-              {options.map(o => <div key={o.rule.id + o.maxValue}>
-                <button onClick={() => relax(requirements.map(r => r === o.rule ? {...r,maxValue:o.maxValue} : r))}>{o.label} · +{o.extra.length} 个</button>
-                <p>{o.extra.map(a => a.home.label).join("、")}</p>
-              </div>)}
-            </details>}
-            {baseline && error && <button disabled={calculating || evaluating} onClick={undo}>撤回推演</button>}
-            <div className="result-toolbar">
-            {visible && <div className="result-tools">
-              <label>排序 <select aria-label="小区排序" value={pairActive ? "双人折中" : order} onChange={e => { setPairSort(false); setOrder(e.target.value as Order); }}>
-                {pairActive && <option disabled>双人折中</option>}
-                {["综合评分", "通勤最短", "配套最全"].map(label => <option key={label}>{label}</option>)}
-              </select></label>
-              {view === "地图" && <button className="mobile-return" onClick={() => { setTrip(null); setView("列表"); }}>返回候选列表</button>}
-              <div className="view-switch">{(["列表", "地图"] as const).map(mode => <button key={mode} aria-pressed={view === mode}
-                onClick={() => {
-                  if (mode === "地图" && current) focus(current.homeId);
-                  setView(mode);
-                }}>{mode}</button>)}</div>
-            </div>}
-            <div className="result-actions">
-            {!comparisonPending && comparison && <Advice mode={travel} items={ranked} scores={scores} focus={advisor.focus}
-              comparison={comparison} rules={requirements} pair={pairSummary} preferences={advisor.preferences}
-              openPair={() => {
-                setSnap("full");
-                setPairExpanded(true);
-                requestAnimationFrame(() => document.getElementById("pair-planner")?.scrollIntoView({block:"center"}));
-              }}
-              apply={relax}
-              follow={!advisor.enabled ? undefined : () => {
-                setEditor("phrase");
-                requestAnimationFrame(() => document.getElementById("query-phrase")?.focus());
-              }} />}
-            {view === "列表" && !comparisonPending && unscored.length > 0 && <div className="quick-input advice">
-              <button title={`${unscored.length} 个待查，最多 ${unscored.length * 4} 次搜索`}
-                onClick={() => requestScores(unscored.map(item => item.homeId))}>查本组配套与评分 · ≤{unscored.length * 4} 次</button>
-            </div>}
-            </div>
-            </div>
-            {comparison && <div className="result-groups" role="group" aria-label="筛选结果">
-              <strong aria-live="polite">{comparisonPending ? "正在更新…" : `已分析 ${comparison.homes.length} 个小区`}</strong>
-              {groups.map(item => <button key={item.key} disabled={!item.items.length || comparisonPending} aria-pressed={active?.key === item.key} onClick={() => {
-                setGroup(item.key);
-
-                setMapSelection(current => ({ ...current, home: "all", selectedRouteId: null }));
-              }}>{item.title} {item.items.length}</button>)}
-            </div>}
-            {comparison && !comparisonPending && awaitingReview && active?.key === "needs_review" && <aside className="relaxation" role="status">
-              {workplace && !workplace.entranceConfirmed && requirements[0].required ? <div className="confirm-destination">
-                <strong title={workplace.label}>{workplace.label}</strong>
-                <button onClick={() => updateWorkplace({ ...workplace, entranceSource: "user", entranceConfirmed: true })}>确认通勤终点</button>
-                <button onClick={() => updateWorkplace(null)}>更换地点</button>
-              </div> : <>
-                <strong>{active.items.length} 个小区尚不能判断是否符合条件</strong>
-                <p>请在“地图与路线”中核对点位或重试缺失的路线。</p>
-              </>}
-            </aside>}
-            {comparison && !visible && !comparisonPending && <p className="empty-guide">可切换到{groups.filter(g => g.items.length).map(g => "“" + g.title + "”").join("或")}查看具体原因。</p>}
-            {calculating && <div className="loading-results" role="status">{progress}
-              {[1, 2, 3].map(item => <div key={item} aria-hidden="true"><i /><i /><i /></div>)}
-            </div>}
-            {view === "列表" && visible && <ResultList items={visible.homes} selectedHome={mapSelection.home} scores={scores} mode={travel}
-              badge={id => <>{rentLabel(quotes[id], budget)}{baseline && !comparisonPending && <Delta before={baseline.values.get(id)} after={values.get(id)} />}</>}
-              lookup={id => requestScores([id])}
-              details={id => {
-                showMap(id, false);
-                setView("地图");
-                if (inset) setSnap("full");
-              }}
-              picks={picks} toggle={togglePick} showMap={showMap} comparison={visible} rules={requirements} />}
-            {view === "地图" && visible && <div className="home-overview">
-              <section className="home-choices" aria-label="选小区查看路线和周边">
-                <header>小区<span>{activeRequirement.category === "commute" ? travelLabels[travel] + "通勤" : requirementLabel(activeRequirement.category)}</span></header>
-                <div className="home-strip">
-              {visible.homes.map((home, index) => {
-                const items = visible.evidence.filter(item => item.homeId === home.homeId);
-                const issue = visible.verdicts.find(item => item.homeId === home.homeId &&
-                  item.status === (home.status === "not_met" ? "fail" : "unknown"));
-                const problem = requirements.find(rule => rule.id === issue?.requirementId);
-                return <button key={home.homeId} className="home-comparison-card" aria-pressed={current?.homeId === home.homeId}
-                  style={{ "--candidate-color": CANDIDATE_COLORS[index % CANDIDATE_COLORS.length] } as CSSProperties}
-                  onClick={() => { setTrip(null); focus(home.homeId, problem?.category ?? mapSelection.category); }}>
-                  <span className="candidate-letter">{candidateLabel(index)}</span>
-                  <span className="home-comparison-name" title={home.label}><h3>{home.label}</h3></span>
-                  <span className="route-times">{[activeRequirement, ...requirements.filter(rule => rule !== activeRequirement)].map(rule => {
-                    const item = items.find(entry => entry.category === rule.category);
-                    const verdict = getVerdict(visible, home.homeId, rule.id);
-                    return <span key={rule.id} className={comparisonPending ? "" : "metric-" + verdict?.status}>
-                      {rule === activeRequirement && <Icon name={rule.category === "commute" && travel === "walking" ? "walk" : rule.category} />}
-                      <span className={rule === activeRequirement ? "primary-label" : undefined}>{rule.category === "commute" ? "通勤" : places[rule.category]}</span>
-                      <b>{rule.metric === "distanceM" ? (item?.distanceM == null ? "待查" : item.distanceM + "m")
-                        : item?.durationSec == null ? "待查" : formatDuration(item.durationSec)}</b>
-                      {!comparisonPending && verdict?.status === "fail" && (rule.metric === "distanceM" ? " · 超距" : " · 超时")}
-                      {!comparisonPending && verdict?.status === "unknown" && item?.durationSec != null && " · 待确认"}
-                    </span>;
-                  })}</span>
-                </button>;
-              })}
-                </div>
-              </section>
-              {location && <Neighborhood key={homeKey(location)} sessions={sessions} home={location}
-                personalizedTerms={advisor.customPreferences}
-                onResults={() => refreshServices(value => value + 1)}
-                routes={selected} trip={localTrip} onTrip={trip => { setTrip(trip); if (trip && inset) { setRoutePreview(true); setSnap("collapsed"); } }} />}
-            </div>}
+              {calculating && <div className="loading-results" role="status">{progress}
+                {[1, 2, 3].map(item => <div key={item} aria-hidden="true"><i /><i /><i /></div>)}
+              </div>}
+            </>}
             {error && <div className="error-banner" role="alert"><span>{error}</span><button onClick={retry}>重试</button></div>}
-
-            {workplace && <Usage onDemand={onDemand} change={value => {
-              setOnDemand(value);
-              try { localStorage.setItem("livemap.onDemand", value ? "1" : "0"); } catch { /* session only */ }
-            }} />}
-            {comparison && <><details className="usage-explanation">
-              <summary>结果如何计算</summary>
-              <p>综合评分按通勤 {weight}%、配套 {100-weight}% 加权。配套最全按直线 800 米内有记录的超市、菜市场、地铁站、公园类别数排序。卡片展示直线距离，必选配套按规划的步行路线判断。</p>
-              <p>通勤按所选步行、骑行或公交方式规划；每个小区按选定类别搜索 5 公里内的设施，优先检查最近的 3 个，再取其中有路线结果且步行时间最短的一条。</p>
-              <p>时间或所需路程缺失、端点未确认时，必选项标为“待核实”。缺少路线几何时，地图不绘制直线代替路线。最近搜索词保存在本机，可在搜索框下清空。</p>
-            </details>
-            <footer className="page-footer"><p>路线时间是高德规划结果，受查询时刻、地点点位和路线服务返回情况影响。</p></footer></>}
             </Drawer>
           </div>
         </div>

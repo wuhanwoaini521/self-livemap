@@ -20,6 +20,7 @@ interface Props {
   selection: MapSelection;
   onChange: (update: Partial<MapSelection>) => void;
   heading: string;
+  onDetails?: (id: string) => void;
   mode: TravelMode;
   scores: Map<string, {total: number | null; amenities: {label: string; point?: LocationRef; meters: number | null}[]}>;
   inset: number;
@@ -29,7 +30,7 @@ interface Props {
   children: ReactNode;
 }
 
-export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, requirements, selection, onChange, heading, mode, scores, inset, busy, selectedHomes, workplace, children }: Props) {
+export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, requirements, selection, onChange, heading, onDetails, mode, scores, inset, busy, selectedHomes, workplace, children }: Props) {
   const scene = useMemo(
     () => {
       const mapComparison = comparison && pairRoutes.length
@@ -118,7 +119,7 @@ export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, re
     <section className="map-workspace" id="map-title" aria-label={heading} ref={workspaceRef}>
       <div className="map-toolbar" ref={toolbarRef}>
         <div className="map-toolbar-leading">
-          {!!inset && !workplace && mapStatus === "ready" && <div className="map-invitation">
+          {!!inset && !workplace && <div className="map-invitation">
             <UiIcon name="pin" />请输入或选择工作地开始日常通勤对比
           </div>}
           <div className="map-title-group">
@@ -145,7 +146,7 @@ export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, re
         </details>
       </div>
       <div aria-busy={busy} className="map-stage" style={{ "--sheet-offset": `${inset}px` } as React.CSSProperties} aria-label="路线地图">
-        <AmapCanvas inset={inset} onPick={id => {
+        <AmapCanvas inset={inset} hideNotice={!!inset && !workplace} onDetails={onDetails} onPick={id => {
           onChange({ home: id, selectedRouteId: null });
           requestAnimationFrame(() => document.querySelector(".home-strip [aria-pressed=true]")?.scrollIntoView({ block: "nearest", inline: "center" }));
         }} scene={scene} onStatusChange={setMapStatus} />
@@ -176,8 +177,11 @@ export function MapWorkspace({ trip, comparison, pairRoutes, pairDestination, re
           </div>}
         </div>}
       </div>
-      {!!inset && !workplace && mapStatus === "ready" && <div className="network-ready" style={{bottom: inset + 12}}>
-        <UiIcon name="spark" /> 已接入高德真实路线
+      {!!inset && !workplace && <div className="network-ready" data-status={mapStatus} role="status" style={{bottom: inset + 12}}>
+        <UiIcon name="spark" />
+        {mapStatus === "ready" ? "已接入高德真实路线"
+          : mapStatus === "checking" || mapStatus === "loading" ? "正在连接高德地图"
+            : "地图暂时加载不出来 · 请检查网络后刷新页面"}
       </div>}
       {children}
     </section>

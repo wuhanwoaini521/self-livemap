@@ -93,7 +93,7 @@ export function Conclusion(p: {
   if (!p.pair && p.values.size) chips.push(["pair", p.paired ? "双人折中" : "和同伴一起选"]);
   return <section className="agent-conclusion" aria-label="AI 决策建议">
     <strong>{best && metric ? <>{p.pair ? "双人折中" : p.order} · {best.label}</> : "暂无可核实的达标方案"}</strong>
-    {best && metric && <p>{partner ? "甲 " : "首选通勤 "}{duration(metric.seconds)}{partner && " · 乙 " + duration(partner.durationSec)}{metric.total != null ? " · 综合 " + metric.total + " 分" : " · 配套待补齐"}
+    {best && metric && <p>{partner ? "甲 " : "首选通勤 "}<b>{duration(metric.seconds)}</b>{partner && <> · 乙 <b>{duration(partner.durationSec)}</b></>}{metric.total != null ? <> · 综合 <b>{metric.total}</b> 分</> : " · 配套待补齐"}
       {" · "}{p.values.size} 个可比</p>}
     {best && !partner && metric?.total == null && p.order === "综合评分" && <p>评分证据不足，暂按通勤用时比较。</p>}
     {runner && advantage != null && advantage > 0 && <p>比{runner.label}高 {advantage} 分，通勤权重 {p.weight}%。</p>}

@@ -114,7 +114,6 @@ export function ResultList({ items, scores, mode, picks, toggle, showMap, compar
             <p>配套分 <b>{s.life ?? "待核实"} / 40</b>　直线 800 米内{ s.count == null ? "的配套尚未核实" : "有 " + s.count + " 类配套"}，每类 15 分，最多 40 分。</p>
             <p>按比例换算后分别四舍五入，通勤 {s.travelPoints ?? "待查"} / {s.weight}，配套 {s.lifePoints ?? "待查"} / {100 - s.weight}。</p>
             <p>两项相加，仅供选房参考。未确认入口的路线按地图点位估算。</p>
-            <button className="desktop-nearby" onClick={event => { event.stopPropagation(); details(home.homeId); }}>查看完整周边</button>
           </div>
         </details>}
       </div>
@@ -135,10 +134,12 @@ export function ResultList({ items, scores, mode, picks, toggle, showMap, compar
       }))].join(" · ")}</p>}
       <div className="amenity-grid">{s.amenities.filter(item => !s.idle || item.text !== "未查询").map(item =>
         <div key={item.label} data-kind={item.label} title={item.name}><span>{item.label}</span><b>{item.text}</b></div>)}</div>
-      <footer><small>高德 · 直线 1 公里内</small>
-        <button onClick={event => { event.stopPropagation(); showMap(home.homeId); }}>地图与路线</button>
-        <button className="mobile-nearby" onClick={event => { event.stopPropagation(); details(home.homeId); }}>周边配套</button>
-        <button aria-pressed={chosen} disabled={!chosen && picks.length >= 3}
+      <footer>
+        <button className="card-nearby" onClick={event => { event.stopPropagation(); details(home.homeId); }}>
+          <UiIcon name="amenities" /><span>周边配套</span>
+        </button>
+        <button className="card-route" onClick={event => { event.stopPropagation(); showMap(home.homeId); }}>地图与路线</button>
+        <button className="card-compare" aria-pressed={chosen} disabled={!chosen && picks.length >= 3}
           onClick={() => toggle(home.homeId)}>{chosen ? <>已加入 <UiIcon name="check" /></> : picks.length >= 3 ? "已满 3 个" : "加入对比"}</button>
       </footer>
     </article>;
@@ -161,6 +162,10 @@ export function CompareBar({ quotes, picks, scores, toggle, children, origin, ho
   const [mapStatus, setMapStatus] = useState<AMapStatus>("checking");
   const viewingMapRef = useRef<HTMLDialogElement>(null);
   const selected = useMemo(() => picks.flatMap(id => scores.has(id) ? [scores.get(id)!] : []), [picks, scores]);
+  const picksKey = picks.filter(id => scores.has(id)).join("|");
+  useEffect(() => {
+    setPlan(null); setMapUrl(""); setNavigation({}); setNotice("");
+  }, [picksKey]);
   const points = useMemo(() => selected.flatMap(({home}) => {
     const location = homes.find(item => item.id === home.homeId);
     return location && location.lng != null && location.lat != null && location.entranceSource !== "synthetic"
@@ -201,7 +206,10 @@ export function CompareBar({ quotes, picks, scores, toggle, children, origin, ho
   if (!selected.length) return null;
   const viewingStops = plan ? plan.stops.flatMap(stop => points.filter(point => point.id === stop.poiId)) : points;
   function showViewingMap() {
-    if (points.length !== selected.length) return;
+    if (points.length !== selected.length) {
+      setNotice("请先确认工作地和已选小区的坐标，再查看看房地图。");
+      return;
+    }
     viewingMapRef.current?.showModal();
   }
   async function makePlan() {
@@ -238,37 +246,23 @@ export function CompareBar({ quotes, picks, scores, toggle, children, origin, ho
       format: (_: number | null, index: number) => selected[index].amenities[i].text })),
     { title: "综合评分", values: selected.map(s => s.total), format: (v: number | null) => v == null ? "待核实" : v + " 分" },
   ];
+  const formatMeters = (meters: number | null) => meters == null ? "待核实"
+    : meters >= 1000 ? (meters / 1000).toFixed(1) + " 公里" : Math.round(meters) + " 米";
+  const plannedStops = plan
+    ? plan.stops.map(stop => ({ id: stop.poiId, label: stop.name }))
+    : selected.map(({ home }) => ({ id: home.homeId, label: home.label }));
+  const totalDuration = plan ? (plan.totalDuration == null ? "待核实" : "约 " + Math.ceil(plan.totalDuration / 60) + " 分钟") : "待核实";
+  const totalDistance = plan ? formatMeters(plan.totalDistance) : "待核实";
   return <>
-    <div className="compare-bar">
+    <div className="compare-bar" role="region" aria-label="已选对比小区">
       <strong>对比 {selected.length}/3</strong>
-      <div>{selected.map(({ home }) => <button key={home.homeId} aria-label={"移出对比 " + home.label}
-        onClick={() => toggle(home.homeId)}><span>{home.label}</span> ×</button>)}</div>
-      <button disabled={selected.length < 2} onClick={() => ref.current?.showModal()}>{selected.length < 2 ? "再选一个" : "并排对比"}</button>
-      <div className="viewing-actions">
-        {selected.map(({home}) => {
-          const location = homes.find(item => item.id === home.homeId);
-          return navigation[home.homeId]
-            ? <a key={home.homeId} href={navigation[home.homeId]}>{home.label} · 在高德导航</a>
-            : <button key={home.homeId} disabled={busy || !location || location.lng == null || location.lat == null}
-                onClick={() => location && void navigate(location)}>导航到{home.label}</button>;
-        })}
-        <button disabled={busy || !start || points.length !== selected.length} onClick={() => void makePlan()}>规划看房顺序</button>
-        <button disabled={points.length !== selected.length} onClick={showViewingMap}>本页查看看房地图</button>
-        <button disabled={busy || points.length !== selected.length} onClick={() => void makeMap()}>
-          {busy && !mapUrl ? "正在处理…" : "生成高德分享链接"}
-        </button>
-        {mapUrl && <a href={mapUrl} target="_blank" rel="noreferrer">可选：在高德地图打开 ↗</a>}
-      </div>
-      {notice && <p className="viewing-notice" role="status">{notice}</p>}
-      {plan && <section className="viewing-plan" aria-live="polite">
-        <strong>建议看房顺序 · 步行约 {Math.ceil(plan.totalDuration/60)} 分钟</strong>
-        <ol>{plan.legs.map((leg,index)=><li key={index}>{leg.from} → {leg.to}
-          {leg.duration != null && <span>{Math.ceil(leg.duration/60)} 分钟</span>}</li>)}</ol>
-      </section>}
+      <div className="compare-picks">{selected.map(({ home }) => <button key={home.homeId} type="button" aria-label={"移出对比 " + home.label}
+        onClick={() => toggle(home.homeId)}><span>{home.label}</span><i aria-hidden="true">×</i></button>)}</div>
+      <button type="button" className="compare-go" disabled={selected.length < 2} onClick={() => ref.current?.showModal()}>{selected.length < 2 ? "再选一个" : "并排对比"}</button>
     </div>
     <dialog className="compare-dialog" ref={ref} aria-label="小区并排对比">
-      <header><h2>小区对比</h2><button onClick={() => ref.current?.close()}>关闭</button></header>
-      {children}
+      <header><h2>小区对比</h2><button type="button" onClick={() => ref.current?.close()}>关闭</button></header>
+      <div className="compare-recommendation">{children}</div>
       <table><thead><tr><th>对比项</th>{selected.map(({home}) =>
         <th key={home.homeId}>{home.label}{home.status === "not_met" ? "（不符合）" : home.status === "needs_review" ? "（待核实）" : ""}</th>)}</tr></thead>
         <tbody>{rows.map(row => {
@@ -278,12 +272,68 @@ export function CompareBar({ quotes, picks, scores, toggle, children, origin, ho
             <td key={selected[i].home.homeId} className={value === best ? "best" : ""}>{row.format(value, i)}{value === best && <small>最优</small>}</td>)}</tr>;
         })}</tbody>
       </table>
-      <p>配套为直线距离。仅比较已有数值，并列最优同时标记。</p>
+      <p className="compare-footnote">配套为直线距离。仅比较已有数值，并列最优同时标记。</p>
+      <section className="viewing-planning" aria-label="看房安排">
+        <header className="viewing-planning-head">
+          <div>
+            <h3>看房安排</h3>
+            <p>工作地出发 · 已选 {selected.length} 个小区</p>
+          </div>
+          <div className="viewing-totals" aria-live="polite">
+            <div><small>预计总步行</small><strong>{totalDuration}</strong></div>
+            <div><small>总距离</small><strong>{totalDistance}</strong></div>
+          </div>
+        </header>
+        <ol className="viewing-timeline">
+          <li className="timeline-origin">
+            <span className="timeline-mark" aria-hidden="true">起</span>
+            <div className="timeline-body">
+              <small>出发地</small>
+              <strong>{start?.label ?? origin?.label ?? "工作地待确认"}</strong>
+              {!start && <em className="timeline-missing">出发地坐标待核实</em>}
+            </div>
+          </li>
+          {plannedStops.map((stop, index) => {
+            const leg = plan?.legs[index];
+            const location = homes.find(item => item.id === stop.id);
+            const timeText = leg ? (leg.duration == null ? "步行时间待核实" : "步行约 " + Math.ceil(leg.duration / 60) + " 分钟")
+              : "步行时间待核实";
+            const distanceText = leg ? (leg.distance == null ? "距离待核实" : formatMeters(leg.distance)) : "距离待核实";
+            const navUrl = location ? navigation[location.id] : undefined;
+            return <li key={stop.id + "-" + index} className="timeline-stop">
+              <div className="timeline-leg">
+                <span>{timeText}</span><span>{distanceText}</span>
+              </div>
+              <span className="timeline-mark" aria-hidden="true">{index + 1}</span>
+              <div className="timeline-body">
+                <small>第 {index + 1} 站</small>
+                <strong>{stop.label}</strong>
+                {location && (navUrl
+                  ? <a className="timeline-nav-link" href={navUrl} target="_blank" rel="noreferrer">高德导航 ↗</a>
+                  : <button type="button" className="timeline-nav" disabled={busy || location.lng == null || location.lat == null}
+                    onClick={() => void navigate(location)}>高德导航到本站</button>)}
+                {!location && <em className="timeline-missing">站点坐标待核实</em>}
+              </div>
+            </li>;
+          })}
+        </ol>
+        <div className="viewing-planning-actions">
+          <button type="button" className="viewing-btn viewing-btn-primary" disabled={busy || !start || points.length !== selected.length}
+            onClick={() => void makePlan()}>{busy ? "正在处理…" : plan ? "重新规划看房顺序" : "规划看房顺序"}</button>
+          <button type="button" className="viewing-btn" disabled={points.length !== selected.length} onClick={showViewingMap}>本页查看看房地图</button>
+          <button type="button" className="viewing-btn" disabled={busy || points.length !== selected.length} onClick={() => void makeMap()}>
+            {busy && !mapUrl ? "正在处理…" : "生成高德分享链接"}
+          </button>
+          {mapUrl && <a className="viewing-map-link" href={mapUrl} target="_blank" rel="noreferrer">在高德地图打开 ↗</a>}
+        </div>
+        {notice && <p className="viewing-notice" role="status">{notice}</p>}
+        {plan && <p className="viewing-plan-note" aria-live="polite">建议顺序：{plan.stops.map((stop, index) => `${index + 1}. ${stop.name}`).join(" → ")}</p>}
+      </section>
     </dialog>
     <dialog className="viewing-map-dialog" ref={viewingMapRef} aria-label="站内看房地图">
       <header>
         <div><h2>看房地图</h2><p>工作地和已选小区 · {mapStatus === "ready" ? "地图已加载" : mapStatus === "error" || mapStatus === "not-configured" ? "地图暂不可用" : "正在加载地图"}</p></div>
-        <button onClick={() => viewingMapRef.current?.close()}>关闭</button>
+        <button type="button" onClick={() => viewingMapRef.current?.close()}>关闭</button>
       </header>
       <div className="viewing-map-canvas">
         <AmapCanvas inset={0} scene={viewingScene} onPick={() => {}} onStatusChange={setMapStatus} hideNotice />
@@ -297,8 +347,7 @@ export function CompareBar({ quotes, picks, scores, toggle, children, origin, ho
           ? <section className="viewing-map-plan"><strong>建议看房顺序 · 步行约 {Math.ceil(plan.totalDuration / 60)} 分钟</strong>
             <ol>{plan.legs.map((leg, index) => <li key={index}>{leg.from} → {leg.to}{leg.duration != null && ` · ${Math.ceil(leg.duration / 60)} 分钟`}</li>)}</ol>
           </section>
-          : <p>地图标出工作地和已选小区。路线顺序可点“规划看房顺序”生成。</p>}
-        <button disabled={busy || !start || points.length !== selected.length} onClick={() => void makePlan()}>规划看房顺序</button>
+          : <p>地图标出工作地和已选小区。返回「看房安排」可规划看房顺序。</p>}
       </footer>
     </dialog>
   </>;
