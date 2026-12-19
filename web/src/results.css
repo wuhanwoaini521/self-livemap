@@ -135,6 +135,9 @@
 .viewing-map-stops span { display:inline-flex; align-items:center; gap:5px; padding:5px 8px; border-radius:9px; background:var(--green-soft); font-size:12px; }
 .viewing-map-stops b { color:var(--green); }
 .viewing-map-plan { grid-column:1/-1; font-size:12px; }
+.viewing-map-plan p { margin:4px 0; color:var(--muted); }
+.leg-swatch { display:inline-block; width:15px; height:4px; border-radius:3px; margin:0 5px 3px 0; }
+.viewing-map-dialog .viewing-map-footer { max-height:40%; overflow:auto; flex-shrink:0; }
 .viewing-map-plan ol { display:flex; flex-wrap:wrap; gap:6px 18px; margin:5px 0 0; padding-left:18px; }
 @container (max-width: 520px) {
   .result-card { padding: 12px; }

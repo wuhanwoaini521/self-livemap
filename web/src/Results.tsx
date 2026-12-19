@@ -2,7 +2,7 @@ import { UiIcon } from "./UiIcon";
 import { AmapCanvas, type AMapStatus } from "./AmapCanvas";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { createAMapNavigation, createAMapPersonalMap, planAMapViewing, type ViewingPlan } from "./api";
-import { nearbyServices, NeighborhoodSession, serviceTypes } from "./amapRoutes";
+import { nearbyServices, NeighborhoodSession, planLocalWalk, serviceTypes } from "./amapRoutes";
 import { homeKey } from "./Neighborhood";
 import { places, travelLabels, type TravelMode, type Evidence, type ComparisonResponse, type HomeResult, type LocationRef, type Requirement } from "./types";
 import "./results.css";
@@ -162,26 +162,32 @@ export function CompareBar({ quotes, picks, scores, toggle, children, origin, ho
   const [mapStatus, setMapStatus] = useState<AMapStatus>("checking");
   const viewingMapRef = useRef<HTMLDialogElement>(null);
   const selected = useMemo(() => picks.flatMap(id => scores.has(id) ? [scores.get(id)!] : []), [picks, scores]);
-  const picksKey = picks.filter(id => scores.has(id)).join("|");
-  useEffect(() => {
-    setPlan(null); setMapUrl(""); setNavigation({}); setNotice("");
-  }, [picksKey]);
+  const revision = useRef(0);
+  const [drawing, setDrawing] = useState(false);
+  const [paths, setPaths] = useState<Record<number, [number, number][]>>({});
   const points = useMemo(() => selected.flatMap(({home}) => {
     const location = homes.find(item => item.id === home.homeId);
     return location && location.lng != null && location.lat != null && location.entranceSource !== "synthetic"
       ? [location] : [];
   }), [selected, homes]);
   const start = origin?.lng != null && origin.lat != null ? origin : null;
+  const itinerary = JSON.stringify([start, ...points].map(p => [p?.id, p?.lng, p?.lat]));
+  useEffect(() => {
+    setPlan(null); setPaths({}); setDrawing(false);
+    setMapUrl(""); setNavigation({}); setNotice("");
+    return () => { revision.current++; };
+  }, [itinerary]);
   const viewingScene = useMemo<MapScene>(() => {
     const orderedStops = plan?.stops.flatMap(stop => points.filter(point => point.id === stop.poiId)) ?? [];
     const routes = plan && start ? plan.legs.flatMap((leg, index) => {
       const destination = orderedStops[index];
       const routeOrigin = index === 0 ? start : orderedStops[index - 1];
-      if (!destination || !routeOrigin || !leg.geometry || leg.geometry.length < 2) return [];
+      const path = paths[index] ?? leg.geometry;
+      if (!destination || !routeOrigin || !path || path.length < 2) return [];
       return [{
         id: `viewing-leg-${index}`, homeId: destination.id, label: `第 ${index + 1} 段`,
         color: CANDIDATE_COLORS[index % CANDIDATE_COLORS.length], lineStyle: "solid" as const,
-        selected: true, origin: routeOrigin, destination, path: leg.geometry, evidence: { source: "amap" as const },
+        selected: true, origin: routeOrigin, destination, path, evidence: { source: "amap" as const },
       }];
     }) : [];
     const orderById = new Map((plan?.stops ?? []).map((stop, index) => [stop.poiId, index + 1]));
@@ -202,23 +208,44 @@ export function CompareBar({ quotes, picks, scores, toggle, children, origin, ho
       requirement: { id: "viewing-map", category: "commute", metric: "durationSec", maxValue: 0, required: false },
       selectedRoute: routes[0] ?? null,
     };
-  }, [plan, points, start]);
+  }, [plan, points, start, paths]);
   if (!selected.length) return null;
   const viewingStops = plan ? plan.stops.flatMap(stop => points.filter(point => point.id === stop.poiId)) : points;
-  function showViewingMap() {
+  async function showViewingMap() {
     if (points.length !== selected.length) {
       setNotice("请先确认工作地和已选小区的坐标，再查看看房地图。");
       return;
     }
     viewingMapRef.current?.showModal();
+    if (!plan || !start || drawing) return;
+    const request = revision.current;
+    const stops = [start, ...plan.stops.map(stop => points.find(p => p.id === stop.poiId))];
+    setDrawing(true);
+    try {
+      await Promise.all(plan.legs.map(async (leg, index) => {
+        const from = stops[index], to = stops[index + 1];
+        if (!from || !to || paths[index] || (leg.geometry?.length ?? 0) >= 2) return;
+        const walk = await planLocalWalk(from, to).catch(() => null);
+        const path = walk?.routeGeometry;
+        if (request === revision.current && path && path.length >= 2) {
+          setPaths(previous => ({ ...previous, [index]: path }));
+        }
+      }));
+    } finally {
+      if (request === revision.current) setDrawing(false);
+    }
   }
   async function makePlan() {
     if (!start || points.length !== selected.length) return;
-    setBusy(true); setNotice(""); setPlan(null);
+    const request = ++revision.current;
+    setBusy(true); setNotice(""); setPlan(null); setPaths({}); setDrawing(false);
     try {
-      setPlan(await planAMapViewing({lng:start.lng!,lat:start.lat!}, points.map(home =>
-        ({poiId:home.id,name:home.label,lng:home.lng!,lat:home.lat!}))));
-    } catch (error) { setNotice(error instanceof Error ? error.message : "看房路线暂时不可用"); }
+      const result = await planAMapViewing({lng:start.lng!,lat:start.lat!}, points.map(home =>
+        ({poiId:home.id,name:home.label,lng:home.lng!,lat:home.lat!})));
+      if (request === revision.current) setPlan(result);
+    } catch (error) {
+      if (request === revision.current) setNotice(error instanceof Error ? error.message : "看房路线暂时不可用");
+    }
     finally { setBusy(false); }
   }
   async function makeMap() {
@@ -345,7 +372,14 @@ export function CompareBar({ quotes, picks, scores, toggle, children, origin, ho
         </div>
         {plan
           ? <section className="viewing-map-plan"><strong>建议看房顺序 · 步行约 {Math.ceil(plan.totalDuration / 60)} 分钟</strong>
-            <ol>{plan.legs.map((leg, index) => <li key={index}>{leg.from} → {leg.to}{leg.duration != null && ` · ${Math.ceil(leg.duration / 60)} 分钟`}</li>)}</ol>
+            <p role="status">{drawing ? "正在补查步行轨迹…" : viewingScene.routes.length < plan.legs.length
+              ? "部分轨迹暂不可用，缺失路段仅标出站点。"
+              : Object.keys(paths).length ? "高德 JS API 补充轨迹，时间和距离沿用 MCP 规划。" : "轨迹来自高德 MCP。"}</p>
+            <ol>{plan.legs.map((leg, index) => <li key={index}>
+              <span className="leg-swatch" style={{ backgroundColor: CANDIDATE_COLORS[index % CANDIDATE_COLORS.length] }} />
+              {leg.from} → {leg.to}{leg.duration != null && ` · ${Math.ceil(leg.duration / 60)} 分钟`}
+              {paths[index] ? " · JS API" : (leg.geometry?.length ?? 0) >= 2 ? " · MCP" : !drawing && " · 暂无轨迹"}
+            </li>)}</ol>
           </section>
           : <p>地图标出工作地和已选小区。返回「看房安排」可规划看房顺序。</p>}
       </footer>

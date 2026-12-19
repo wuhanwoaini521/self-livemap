@@ -110,6 +110,8 @@ class AMapMCP:
             message = _sse_payload(body)
         except (ValueError, json.JSONDecodeError) as error:
             raise MCPError("高德地图服务返回了无法识别的数据") from error
+        if not isinstance(message, dict) or not isinstance(message.get("result", {}), dict):
+            raise MCPError("高德地图服务返回了无法识别的数据")
         if message.get("error"):
             raise MCPError("高德地图服务暂时无法处理该请求")
         return message.get("result", {})
@@ -145,8 +147,11 @@ class AMapMCP:
         })
         if not result or result.get("isError"):
             raise MCPError("高德地图查询失败")
-        for item in result.get("content", []):
-            text = item.get("text", "")
+        content = result.get("content")
+        for item in content if isinstance(content, list) else []:
+            if not isinstance(item, dict) or not isinstance(item.get("text"), str):
+                continue
+            text = item["text"]
             try:
                 value = json.loads(text)
                 if isinstance(value, dict):
@@ -425,7 +430,7 @@ def _polyline_points(value: object) -> list[list[float]]:
             continue
         try:
             lng, lat = float(pair[0]), float(pair[1])
-        except (TypeError, ValueError, IndexError):
+        except (TypeError, ValueError, IndexError, OverflowError):
             continue
         if math.isfinite(lng) and math.isfinite(lat) and -180 <= lng <= 180 and -90 <= lat <= 90:
             if not points or points[-1] != [lng, lat]:
@@ -433,23 +438,43 @@ def _polyline_points(value: object) -> list[list[float]]:
     return points
 
 
-def _route(data: dict) -> dict:
+def _route_metric(value: object) -> int | None:
+    if isinstance(value, str):
+        value = value.strip()
+        if not re.fullmatch(r"[0-9]{1,15}", value):
+            return None
+        value = int(value)
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return value if type(value) is int and 0 <= value < 10**15 else None
+
+
+def _route(data: dict) -> dict | None:
     route = data.get("route", data)
-    paths = route.get("paths") or []
-    if not paths:
-        raise MCPError("高德没有找到可用的看房路线")
+    if not isinstance(route, dict):
+        return None
+    paths = route.get("paths")
+    if not isinstance(paths, list) or not paths or not isinstance(paths[0], dict):
+        return None
     path = paths[0]
     geometry: list[list[float]] = []
-    for step in path.get("steps") or []:
+    steps = path.get("steps")
+    for step in steps if isinstance(steps, list) else []:
+        if not isinstance(step, dict):
+            geometry = []
+            break
         segment = _polyline_points(step.get("polyline") or step.get("path"))
+        if not segment:
+            geometry = []
+            break
         if geometry and segment and geometry[-1] == segment[0]:
             segment = segment[1:]
         geometry.extend(segment)
     if len(geometry) < 2:
         geometry = _polyline_points(path.get("polyline") or path.get("path"))
     return {
-        "duration": int(path["duration"]) if path.get("duration") is not None else None,
-        "distance": int(path["distance"]) if path.get("distance") is not None else None,
+        "duration": _route_metric(path.get("duration")),
+        "distance": _route_metric(path.get("distance")),
         "geometry": geometry if len(geometry) >= 2 else None,
     }
 
@@ -471,31 +496,34 @@ async def viewing_plan(query: ViewingPlanRequest) -> dict:
         await asyncio.to_thread(client.start)
         for start in range(len(locations)):
             for end in range(1, len(locations)):
-                if start == end or (start != 0 and end == 0):
+                if start == end:
                     continue
                 a, b = locations[start], locations[end]
                 if _haversine(a, b) > 100_000:
                     raise HTTPException(422, "看房地点之间超过步行规划范围")
                 raw = await asyncio.to_thread(client.call, "maps_direction_walking",
                     {"origin": a.pair(), "destination": b.pair()})
-                edges[(start, end)] = _route(_tool_json(raw))
+                leg = _route(_tool_json(raw))
+                if leg is not None and leg["duration"] is not None:
+                    edges[(start, end)] = leg
     except MCPError as error:
         raise _mcp_error(error) from None
-    best: tuple[float, tuple[int, ...]] | None = None
+    best: tuple[int, tuple[int, ...]] | None = None
     for order in permutations(range(1, len(locations))):
         route = (0, *order)
         if any((a, b) not in edges for a, b in zip(route, route[1:])):
             continue
-        duration = sum(edges[(a, b)]["duration"] or 0 for a, b in zip(route, route[1:]))
+        duration = sum(edges[(a, b)]["duration"] for a, b in zip(route, route[1:]))
         if best is None or duration < best[0]:
             best = (duration, order)
     if best is None:
-        raise HTTPException(502, "暂时无法计算看房顺序")
+        raise HTTPException(502, "缺少完整的步行时间，暂时无法推荐看房顺序")
     order = best[1]
     stops = [{"name": query.destinations[index - 1].name, "poiId": query.destinations[index - 1].poi_id}
              for index in order]
     legs = [{"from": "出发地" if a == 0 else query.destinations[a - 1].name,
              "to": query.destinations[b - 1].name,
              **edges[(a, b)]} for a, b in zip((0, *order), order)]
-    return {"stops": stops, "legs": legs, "totalDuration": int(best[0]),
-            "totalDistance": sum(leg["distance"] or 0 for leg in legs)}
+    distances = [leg["distance"] for leg in legs]
+    return {"stops": stops, "legs": legs, "totalDuration": best[0],
+            "totalDistance": None if None in distances else sum(distances)}

@@ -19,6 +19,10 @@ def package():
         for path in sorted(files):
             archive.write(path, path.relative_to(ROOT).as_posix())
         archive.write(ROOT / "submission/安装说明.md", "README.md")
+        tour = ROOT / "submission/tour"
+        archive.write(tour / "index.html", "index.html")
+        for step in ("ai", "weights", "pair", "compare", "route"):
+            archive.write(tour / f"{step}.jpg", f"{step}.jpg")
         archive.writestr("api/requirements.txt", "\n".join(dependencies) + "\n")
 
 

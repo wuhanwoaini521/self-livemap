@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>住这儿 · 上海双人选房导览</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f5ee;color:#143c36;font:16px/1.65 "Microsoft YaHei",sans-serif}
+main{max-width:1390px;margin:auto;padding:0 4vw}header,footer{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:18px 0;border-bottom:1px solid #cedad2}
+header strong{font-size:23px}small,footer{color:#49635c;font-size:14px}section{display:grid;grid-template-columns: minmax(240px,26%) 1fr;gap:3vw;align-items:center;padding:30px 0}
+h1{font-size:clamp(24px,2.1vw,34px);line-height:1.4;margin:14px 0}p{margin:14px 0}b{color:#9b471e}
+nav{display:flex;gap:7px;margin-top:23px;flex-wrap:wrap}button{font:inherit;cursor:pointer;background:#fff;border:1px solid #c1d0c6;border-radius:8px;color:inherit;padding:7px 15px}
+button[aria-pressed=true],.next{background:#135f50;color:white;border-color:#135f50}button:hover{box-shadow:0 0 0 2px #eca965}
+figure{margin:0;min-width:0}img{display:block;width:100%;box-shadow:0 8px 24px #223c3021;cursor:zoom-in}
+figcaption{display:flex;justify-content:space-between;margin-top:12px;align-items:center}
+dialog{border:none;max-width:98vw;max-height:98vh;background:#fff;padding:6px}dialog img{max-height:90vh;object-fit:contain;cursor:zoom-out}dialog::backdrop{background:#102920dd}
+footer{border-top:1px solid #cedad2;border-bottom:0}
+@media(max-width:850px){section{display:flex;flex-direction:column;align-items:stretch;padding:14px 0}nav{gap:4px}button{padding:6px 9px}p{margin:7px 0}footer,header{flex-wrap:wrap}body{font-size:15px}}
+</style>
+<main>
+<header><strong>住这儿</strong><small>上海双人选房 · 2026 年 12 月 19 日录屏样本 · 离线导览</small></header>
+<nav aria-label="演示章节"></nav>
+<section><article aria-live="polite"><b></b><h1></h1><p id="story"></p><p id="choice"></p><div id="actions"></div></article>
+<figure><img id="frame" tabindex="0" role="button" aria-label="放大当前截图"><figcaption><small>点击图片放大 · 左右键切换</small><button class="next">下一步 →</button></figcaption></figure></section>
+<footer><span>本页展示真实高德查询的录屏截图，需求为演示设定。不会联网、重新规划或查询房源。</span><span>实时体验请按压缩包内 README.md 配置。</span></footer>
+</main>
+<dialog aria-label="原始截图"><img alt="放大截图"><button>关闭</button></dialog>
+<script>
+const data=[
+['ai','AI 选房','从一句话开始','我在静安寺地铁站上班，步行不超过 25 分钟，优先通勤最短。','AI 提取地点、时间和排序偏好。核对后选定静安寺地铁站 11 号口，首批五个小区都符合步行上限。'],
+['weights','空间推演','把配套权重调到七成','查过超市、菜市场、地铁站和公园后，把配套权重从 40% 调到 70%。延安新村从 98 分升至 99 分。','调整权重沿用已有证据。地图点线表示配套直线距离，通勤仍按步行路线判定。'],
+['pair','双人通勤','哪一种公平更重要？','第二人到常熟路地铁站 8 号口。选一项偏好，对照截图中的原始结果。',''],
+['compare','并排对比','周末先看哪一处？','把四维新村和花园小区加入对比。高德 MCP 比较从工作地出发的两种走法，建议先到四维新村。','第一段 333 米，第二段 313 米。总时长由分段秒数相加后取整，约 9 分钟。'],
+['route','看房地图','沿着两段路线实地走访','从静安寺地铁站 11 号口到四维新村，再到花园小区，步行共 646 米。','MCP 提供顺序、时间和距离。JS API 补绘缺少的轨迹，规划走法可能不同。房源、租金和入口仍需现场确认。']
+];
+let step=0;
+const $=q=>document.querySelector(q), modal=$('dialog');
+const buttons=data.map((d,i)=>{const el=document.createElement('button');el.textContent=(i+1)+'  '+d[1];el.onclick=()=>show(i);$('nav').append(el);return el});
+function show(i){
+ step=(i+data.length)%data.length;
+ const [file,label,title,body,note]=data[step];
+ buttons.forEach((el,n)=>el.setAttribute('aria-pressed',n===step));
+ $('b').textContent='0'+(step+1)+' / 05     '+label;$('h1').textContent=title;$('#story').textContent=body;$('#choice').textContent=note;
+ $('#frame').src=file+'.jpg';$('#frame').alt=label+'录屏截图';$('.next').textContent=step===4?'回到开头 ↺':'下一步 →';
+ const a=$('#actions');a.replaceChildren();
+ if(step===2){
+ for(const [name,result] of [['缩短较长一程','四维新村 · 两人各走 4 分 26 秒和 7 分 10 秒。较长一程比花园小区短 1 分 28 秒。'],['缩小通勤差距','花园小区 · 两人各走 8 分 38 秒和 8 分 25 秒，单程相差 13 秒。']]){
+ const el=document.createElement('button');el.textContent=name;el.onclick=()=>{for(const b of a.children)b.setAttribute('aria-pressed',b===el);$('#choice').textContent=result};a.append(el)}
+ a.firstChild.click()}
+}
+$('.next').onclick=()=>show(step+1);
+$('#frame').onclick=()=>{$('dialog img').src=$('#frame').src;modal.showModal()};
+$('#frame').onkeydown=e=>{if(e.key==='Enter')$('#frame').click()};
+modal.onclick=()=>modal.close();
+document.onkeydown=e=>{if(!modal.open&&['ArrowLeft','ArrowRight'].includes(e.key))show(step+(e.key==='ArrowRight'?1:-1))};
+show(0)
+</script>
+</html>

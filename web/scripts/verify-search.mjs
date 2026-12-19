@@ -31,11 +31,11 @@ await page.route("**/api/v1/amap/viewing-plan", route => {
   const legs = body.destinations.map((destination, index) => ({
     from: index ? body.destinations[index - 1].name : "工作地",
     to: destination.name,
-    duration: index === 0 ? 480 : null,
+    duration: index === 0 ? 480 : 60,
     distance: index === 0 ? 600 : null,
     geometry: null,
   }));
-  return route.fulfill({ json: { stops, legs, totalDuration: 480, totalDistance: 600 } });
+  return route.fulfill({ json: { stops, legs, totalDuration: 540, totalDistance: null } });
 });
 await page.addInitScript(() => {
   window.routeCalls = 0;
@@ -112,6 +112,10 @@ await page.addInitScript(() => {
     Walking: class {
       search(start, end, done) {
         window.routeCalls++;
+        if (window.failViewingOnce) {
+          window.failViewingOnce = false;
+          return done("error", {});
+        }
         done("complete", { routes: [{ time: 300 + start.lng * 60, distance: 400 + start.lng * 100,
           steps: [{ path: [start, end] }] }] });
       }
@@ -657,11 +661,30 @@ try {
   assert.equal(await viewing.getByRole("button", { name: "规划看房顺序", exact: true }).isVisible(), true);
   assert.equal(await viewing.getByRole("button", { name: "高德导航到本站", exact: true }).count(), 2);
   await viewing.getByRole("button", { name: "规划看房顺序", exact: true }).click();
-  await viewing.locator(".viewing-totals").getByText("约 8 分钟", { exact: true }).waitFor();
-  assert.match(await viewing.locator(".viewing-totals").innerText(), /600 米/);
+  await viewing.locator(".viewing-totals").getByText("约 9 分钟", { exact: true }).waitFor();
+  assert.match(await viewing.locator(".viewing-totals").innerText(), /总距离\s*待核实/);
   assert.match(await viewing.locator(".timeline-leg").nth(0).innerText(), /8 分钟/);
   assert.match(await viewing.locator(".timeline-leg").nth(0).innerText(), /600 米/);
   assert.match(await viewing.locator(".timeline-leg").nth(1).innerText(), /待核实/);
+  const openViewing = viewing.getByRole("button", { name: "本页查看看房地图" });
+  const beforeViewing = await page.evaluate(() => { window.failViewingOnce = true; return window.routeCalls; });
+  assert.equal(beforeViewing, 5);
+  await openViewing.click();
+  const viewingMap = page.getByRole("dialog", { name: "站内看房地图" });
+  await viewingMap.getByText(/部分轨迹暂不可用/).waitFor();
+  assert.equal(await viewingMap.locator("li").filter({hasText:"暂无轨迹"}).count(), 1);
+  assert.equal(await page.evaluate(() => window.routeCalls), beforeViewing + 2);
+  await viewingMap.getByRole("button", { name: "关闭" }).click();
+  await openViewing.click();
+  await viewingMap.getByText(/高德 JS API 补充轨迹/).waitFor();
+  assert.equal(await viewingMap.locator("li").filter({hasText:"JS API"}).count(), 2);
+  assert.match(await viewingMap.locator(".viewing-map-plan strong").innerText(), /9 分钟/);
+  await viewingMap.getByRole("button", { name: "关闭" }).click();
+  await openViewing.click();
+  await viewingMap.getByText(/高德 JS API 补充轨迹/).waitFor();
+  const viewingCalls = await page.evaluate(() => window.routeCalls) - beforeViewing;
+  assert.equal(viewingCalls, 3);
+  await viewingMap.getByRole("button", { name: "关闭" }).click();
   await page.locator(".compare-dialog").getByText("关闭", { exact: true }).click();
   await page.locator(".compare-bar div button").first().click();
   await page.locator(".compare-bar div button").first().click();
@@ -674,7 +697,7 @@ try {
   assert.equal(JSON.stringify(aiRequests).includes("合成小区"), false);
   await btn("确认应用条件").click();
   await ready("已分析 5 个小区");
-  assert.equal(await page.evaluate(() => window.routeCalls), 5);
+  assert.equal(await page.evaluate(() => window.routeCalls), 5 + viewingCalls);
 
   await showTab("决策工具");
   await page.getByText("双人通勤", { exact: true }).click();
@@ -683,7 +706,7 @@ try {
   await page.locator(".pair .place-results button").first().click();
   await btn(/找两地中点附近小区/).click();
   await btn(/加入 3 个并筛选第一人/).waitFor();
-  assert.equal(await page.evaluate(() => window.routeCalls), 5);
+  assert.equal(await page.evaluate(() => window.routeCalls), 5 + viewingCalls);
   await btn(/规划第二人路线/).click();
   await page.getByText(/双方符合/).first().waitFor();
   await page.getByText("为什么推荐它", { exact: true }).click();
@@ -700,7 +723,7 @@ try {
 
   await page.getByLabel("通勤方式").getByRole("button", { name: "公交", exact: true }).click();
   await ready("已分析 5 个小区");
-  assert.equal(await page.evaluate(() => window.routeCalls), 14);
+  assert.equal(await page.evaluate(() => window.routeCalls), 14 + viewingCalls);
   await page.getByLabel("通勤方式").getByRole("button", { name: "骑行", exact: true }).click();
   await page.locator(".commute-data").filter({ hasText: "骑行通勤 4分钟" }).first().waitFor();
   assert.equal(await page.evaluate(() => window.amenityCalls), 16);
@@ -711,7 +734,7 @@ try {
   await summary.click();
   await page.locator(".agent-chips").getByText("改用步行").click();
   await page.locator(".agent-baseline .agent-deltas").filter({hasText:"通勤"}).waitFor();
-  assert.equal(await page.evaluate(() => window.routeCalls), 19, "returning to walking reuses the original five routes");
+  assert.equal(await page.evaluate(() => window.routeCalls), 19 + viewingCalls, "returning to walking reuses the original five routes");
   const calls = await page.evaluate(() => window.routeCalls);
   await btn("撤回推演").click();
   await page.locator(".commute-data").filter({hasText:"骑行通勤"}).first().waitFor();

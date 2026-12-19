@@ -19,3 +19,8 @@ web/.env.*.local
 
 api/reviews.local.json
 web/artifacts/
+
+# Local submission copies, signed forms and volunteer notes
+/submission/待上传/
+/submission/个人材料/
+/submission/试用记录-*.csv

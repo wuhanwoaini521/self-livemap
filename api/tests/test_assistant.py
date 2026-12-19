@@ -29,6 +29,15 @@ def config(tmp_path, monkeypatch):
     return path
 
 
+def test_blank_file_values_use_environment(config, monkeypatch):
+    config.write_text("AI_CHAT_URL=\nAI_MODEL=local\nAI_API_KEY='  '\n")
+    monkeypatch.setenv("AI_CHAT_URL", "https://example.org/chat/completions")
+    monkeypatch.setenv("AI_MODEL", "other")
+    monkeypatch.setenv("AI_API_KEY", " synthetic ")
+    assert assistant.settings() == ("https://example.org/chat/completions", "local", "synthetic")
+    assert client.get("/api/v1/ai/status").json() == {"enabled": True}
+
+
 def test_missing_key_never_sends(config):
     config.write_text("")
     assert client.get("/api/v1/ai/status").json() == {"enabled": False}

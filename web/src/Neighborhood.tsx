@@ -207,13 +207,13 @@ export function Neighborhood({ home, sessions, routes, trip, onTrip, onResults, 
           <div><strong>{place.name}</strong><small>{place.address || place.businessArea || "地址待补充"}</small>
             <small>直线 {place.distance} 米{place.rating ? ` · 评分 ${place.rating}` : ""}
               {place.openingHours ? ` · ${place.openingHours}` : ""}</small>
-            <small>{place.source || "高德 MCP"}</small>
+            <small>{place.source || "来源待核实"}</small>
           </div>
           {mcpNavigation[place.id] ? <a href={mcpNavigation[place.id]}>导航</a>
             : <button onClick={() => void navigatePersonalized(place)}>导航</button>}
         </li>)}
       </ul>}
-      <small>高德 MCP 实时查询，距离为直线估算，营业信息以地点详情为准。</small>
+      <small>查询来源见各地点，距离为直线估算，营业信息以地点详情为准。</small>
     </section>
     {(requested || results.length > 0) && <div className="life-groups">
       {groups.map(group => {

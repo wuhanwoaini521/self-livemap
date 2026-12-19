@@ -103,7 +103,7 @@ export interface ViewingPlan {
   stops: { name: string; poiId: string }[];
   legs: { from: string; to: string; duration: number | null; distance: number | null; geometry: [number, number][] | null }[];
   totalDuration: number;
-  totalDistance: number;
+  totalDistance: number | null;
 }
 
 export async function searchAMapAround(

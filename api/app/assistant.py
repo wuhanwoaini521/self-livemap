@@ -76,7 +76,7 @@ def settings():
     local = dotenv_values(ENV, interpolate=False)
 
     def get(name):
-        return (local.get(name, os.getenv(name, "")) or "").strip()
+        return (local.get(name) or "").strip() or os.getenv(name, "").strip()
 
     return get("AI_CHAT_URL"), get("AI_MODEL"), get("AI_API_KEY")
 
