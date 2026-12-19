@@ -794,7 +794,8 @@ button:disabled {
 }
 
 .amap-location-pin {
-  width: 34px;
+  width: max-content;
+  min-width: 34px;
   height: 34px;
   display: grid;
   place-items: center;
@@ -804,7 +805,8 @@ button:disabled {
   font-size: 15px;
   font-weight: 760;
   line-height: 1;
-  padding: 0;
+  padding: 0 8px;
+  white-space: nowrap;
   font-family: inherit;
   cursor: pointer;
 }
